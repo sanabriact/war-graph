@@ -1,0 +1,7 @@
+__pycache__/
+.pytest_cache/
+*.pyc
+CLAUDE.md
+.env
+.venv/
+IA.md

@@ -1,0 +1,361 @@
+from math import dist
+
+
+# Movement of the enemy convoy over the maze graph Gm (section 6 of the statement). It never imports pygame.
+# Reactive navigation, case 1 of the match loop: at every intersection the weight of every corridor is
+# computed again with the soldiers that are in towers,
+#   D(q) = sum of damage * frequency of the soldiers whose effective range Ref reaches the point q,
+#   P(e) = average of D(q) at the start, middle and end of e, multiplied by t(e) = length / velocity,
+#   w(e) = t(e) + alpha * P(e),
+# the best route to the exit is searched with Dijkstra and the convoy enters the first corridor of
+# that route. Every corridor ends with a "convoyEdgeEnd" event at start + t(e), so the convoy never
+# changes direction inside a corridor. Going back to the previous vertex is only allowed when no
+# other first move reaches the exit. When a live machine reaches the exit, exitReached is True.
+class ConvoyManager:
+    def __init__(self, mazeGraph, elevatedGraph, towers, convoy, eventManager, settings, exitLabel):
+        self._mazeGraph = mazeGraph              # Gm, where the convoy moves
+        self._elevatedGraph = elevatedGraph      # Ge, only to read the coordinates of the towers
+        self._towers = towers                    # list of Tower; their soldiers are the active defences
+        self._convoy = convoy                    # models.convoy.convoy.Convoy
+        self._eventManager = eventManager        # "convoyEdgeEnd" events
+        self._settings = settings                # alpha, the time penalty per unit of estimated damage
+        self._exitLabel = exitLabel              # label of the OUT vertex of Gm
+        self._exitReached = False                # True when a live machine reaches the exit
+        self._exitTime = None                    # logical time when it reached the exit
+        self._lastDecision = ""                  # why the convoy chose its last corridor, shown by the UI
+
+    def getMazeGraph(self):
+        return self._mazeGraph
+
+    def setMazeGraph(self, mazeGraph):
+        self._mazeGraph = mazeGraph
+
+    def getElevatedGraph(self):
+        return self._elevatedGraph
+
+    def setElevatedGraph(self, elevatedGraph):
+        self._elevatedGraph = elevatedGraph
+
+    def getTowers(self):
+        return self._towers
+
+    def setTowers(self, towers):
+        self._towers = towers
+
+    def getConvoy(self):
+        return self._convoy
+
+    def setConvoy(self, convoy):
+        self._convoy = convoy
+
+    def getEventManager(self):
+        return self._eventManager
+
+    def setEventManager(self, eventManager):
+        self._eventManager = eventManager
+
+    def getSettings(self):
+        return self._settings
+
+    def setSettings(self, settings):
+        self._settings = settings
+
+    def getExitLabel(self):
+        return self._exitLabel
+
+    def setExitLabel(self, exitLabel):
+        self._exitLabel = exitLabel
+
+    def getExitReached(self):
+        return self._exitReached
+
+    def setExitReached(self, exitReached):
+        self._exitReached = exitReached
+
+    def getExitTime(self):
+        return self._exitTime
+
+    def setExitTime(self, exitTime):
+        self._exitTime = exitTime
+
+    def getLastDecision(self):
+        return self._lastDecision
+
+    def setLastDecision(self, lastDecision):
+        self._lastDecision = lastDecision
+
+    # First decision of the match: the convoy is at the entry of the maze.
+    def start(self, startTime):
+        self._chooseNextCorridor(startTime)
+
+    # Dispatch an event to its handler with the scheduled time of the event, as DeploymentManager does.
+    def handleEvent(self, event):
+        eventHandlers = {
+            "convoyEdgeEnd": self._onCorridorEnd,
+        }
+        handler = eventHandlers.get(event.getEventType())
+        if handler is not None:
+            handler(event.getData(), event.getTime())
+
+    # The convoy finished crossing edge at eventTime: it is now at the other endpoint.
+    def _onCorridorEnd(self, edge, eventTime):
+        convoy = self._convoy
+        currentLabel = convoy.getCurrentVertex().getLabel()
+        nextLabel = self._getOtherLabel(edge, currentLabel)
+
+        # Update the state of the convoy
+        convoy.setPreviousVertex(convoy.getCurrentVertex())
+        convoy.setCurrentVertex(self._mazeGraph.getVertexes()[nextLabel])
+        convoy.setCurrentCorridor(None)
+        convoy.setCorridorStartTime(eventTime)
+        convoy.setCorridorDuration(0)
+
+        if nextLabel == self._exitLabel:
+            self._onExitReached(eventTime)
+            return
+
+        self._checkRepositionRequests(eventTime)
+        self._chooseNextCorridor(eventTime)
+
+    # The match is lost when at least one live machine reaches the exit (section 11).
+    def _onExitReached(self, eventTime):
+        aliveMachines = 0
+        for machine in self._convoy.getMachines():
+            if machine.getResistance() > 0:
+                aliveMachines += 1
+
+        self._convoy.setRoute([self._exitLabel])
+        if aliveMachines > 0:
+            self._exitReached = True
+            self._exitTime = eventTime
+            self._lastDecision = "El convoy llegó a la salida " + self._exitLabel + "."
+
+    # Cases 2 and 3 of the match loop go here (not implemented yet): they run each time the
+    # convoy reaches an intersection, before it chooses its next corridor.
+    def _checkRepositionRequests(self, eventTime):
+        return
+
+    # Recompute every weight, search the best route to the exit and enter its first corridor.
+    def _chooseNextCorridor(self, startTime):
+        self._updateWeights()
+
+        # Gm is undirected: one Dijkstra from the exit gives the cost from every vertex to the exit
+        distances, _ = self._mazeGraph.dijkstra(self._exitLabel, None, weightKey="convoyWeight")
+
+        edge, nextLabel, avoidedLabel = self._chooseEdge(distances)
+        if edge is None:
+            self._lastDecision = "El convoy no tiene ruta hacia la salida."
+            return
+
+        route = self._buildRoute(nextLabel, distances)
+        self._convoy.setRoute(route)
+        self._lastDecision = self._describeDecision(route, distances, avoidedLabel)
+        self._scheduleCorridor(edge, startTime)
+
+    # w(e) = t(e) + alpha * P(e) of every corridor, with the soldiers that are in towers now.
+    def _updateWeights(self):
+        alpha = self._settings.getAlpha()
+        vertexes = self._mazeGraph.getVertexes()
+
+        for edge in self._getCorridors():
+            firstLabel, secondLabel = edge.getLabels()
+            startPoint = vertexes[firstLabel].getCoordinates()
+            endPoint = vertexes[secondLabel].getCoordinates()
+            middlePoint = [(startPoint[0] + endPoint[0]) / 2, (startPoint[1] + endPoint[1]) / 2]
+
+            # Average damage rate of the three points, times the time spent in the corridor
+            totalRate = self._damageRate(startPoint) + self._damageRate(middlePoint) + self._damageRate(endPoint)
+            travelTime = self._travelTime(edge)
+            danger = (totalRate / 3) * travelTime
+
+            edge.setDanger(danger)
+            edge.setConvoyWeight(travelTime + alpha * danger)
+
+    # D(q): damage per second of the soldiers whose Ref reaches point. Soldiers on their way
+    # have no Ref, so they do not count. An artillery soldier counts once, as the statement says.
+    def _damageRate(self, point):
+        rate = 0
+        elevatedVertexes = self._elevatedGraph.getVertexes()
+
+        for tower in self._towers:
+            towerCoordinates = elevatedVertexes[tower.getVertexLabel()].getCoordinates()
+            distance = dist(towerCoordinates, point)
+            for soldier in tower.getSoldiers():
+                effectiveRange = soldier.getEffectiveRange()
+                if effectiveRange is not None and distance <= effectiveRange:
+                    rate += soldier.getDamage() * soldier.getFrequency()
+
+        return rate
+
+    # Edge to the neighbour n with the lowest w(current, n) + cost(n -> exit); ties by label.
+    # Navigation rule: the previous vertex is chosen only when no other neighbour reaches the exit.
+    # Return (edge, nextLabel, avoidedLabel); avoidedLabel is the previous vertex when going back
+    # was the best route and another one was taken, otherwise None.
+    def _chooseEdge(self, distances):
+        convoy = self._convoy
+        currentLabel = convoy.getCurrentVertex().getLabel()
+        previousLabel = None
+        if convoy.getPreviousVertex() is not None:
+            previousLabel = convoy.getPreviousVertex().getLabel()
+
+        bestEdge = None
+        bestLabel = None
+        bestCost = float("inf")
+        backEdge = None
+        backCost = float("inf")
+
+        for edge in convoy.getCurrentVertex().getEdges():
+            if edge.getAvailable():
+                nextLabel = self._getOtherLabel(edge, currentLabel)
+                cost = edge.getConvoyWeight() + distances[nextLabel][1]
+                if cost != float("inf"):
+                    if nextLabel == previousLabel:
+                        backEdge = edge
+                        backCost = cost
+                    elif cost < bestCost or (cost == bestCost and nextLabel < bestLabel):
+                        bestEdge = edge
+                        bestLabel = nextLabel
+                        bestCost = cost
+
+        # Dead end: going back is the only way to the exit
+        if bestEdge is None:
+            return backEdge, previousLabel, None
+
+        avoidedLabel = None
+        if backEdge is not None and backCost < bestCost:
+            avoidedLabel = previousLabel
+        return bestEdge, bestLabel, avoidedLabel
+
+    # Labels from the current vertex to the exit: after nextLabel, each vertex is followed by its
+    # predecessor in the Dijkstra from the exit, which is its next step towards the exit.
+    def _buildRoute(self, nextLabel, distances):
+        route = [self._convoy.getCurrentVertex().getLabel()]
+        label = nextLabel
+        while label is not None:
+            route.append(label)
+            label = distances[label][0]
+        return route
+
+    # Text for the UI: where the convoy is going and why its route changed (section 13).
+    def _describeDecision(self, route, distances, avoidedLabel):
+        currentLabel = route[0]
+        # ">" and not an arrow: the fonts of the panel do not have the arrow character
+        routeText = " > ".join(route)
+
+        # w(current, next) + cost from next to the exit
+        totalCost = distances[route[1]][1]
+        for edge in self._convoy.getCurrentVertex().getEdges():
+            if self._getOtherLabel(edge, currentLabel) == route[1]:
+                totalCost += edge.getConvoyWeight()
+
+        text = "En " + currentLabel + " elige " + routeText + " (costo " + format(totalCost, ".1f") + " s)."
+        previousVertex = self._convoy.getPreviousVertex()
+        if avoidedLabel is not None:
+            text += " Evita regresar a " + avoidedLabel + "."
+        elif previousVertex is not None and route[1] == previousVertex.getLabel():
+            text += " Regresa porque no hay otra ruta."
+        return text
+
+    # Enter edge at startTime and schedule the end of the crossing.
+    def _scheduleCorridor(self, edge, startTime):
+        duration = self._travelTime(edge)
+
+        self._convoy.setCurrentCorridor(edge)
+        self._convoy.setCorridorStartTime(startTime)
+        self._convoy.setCorridorDuration(duration)
+
+        # Priority 2: attacks at the same time (case 2) are resolved before the arrival (section 11)
+        self._eventManager.schedule(
+            time=startTime + duration,
+            priority=2,
+            eventType="convoyEdgeEnd",
+            data=edge,
+        )
+
+    # Position of the convoy for drawing, interpolated along its corridor at renderTime.
+    def getConvoyPosition(self, renderTime):
+        convoy = self._convoy
+        currentLabel = convoy.getCurrentVertex().getLabel()
+        startPoint = convoy.getCurrentVertex().getCoordinates()
+        edge = convoy.getCurrentCorridor()
+        if edge is None:
+            return [startPoint[0], startPoint[1]]
+
+        nextLabel = self._getOtherLabel(edge, currentLabel)
+        endPoint = self._mazeGraph.getVertexes()[nextLabel].getCoordinates()
+
+        progress = 1.0
+        if convoy.getCorridorDuration() > 0:
+            progress = (renderTime - convoy.getCorridorStartTime()) / convoy.getCorridorDuration()
+        if progress < 0:
+            progress = 0.0
+        if progress > 1:
+            progress = 1.0
+
+        x = startPoint[0] + (endPoint[0] - startPoint[0]) * progress
+        y = startPoint[1] + (endPoint[1] - startPoint[1]) * progress
+        return [x, y]
+
+    # Simple data for drawing the formation: live machines of each kind, current and maximum
+    # resistance of the whole convoy, and whether it moves to the left (the sprites face that way).
+    def getFormation(self):
+        counts = {"tank": 0, "truck": 0, "robot": 0}
+        resistance = 0
+        maxResistance = 0
+        for machine in self._convoy.getMachines():
+            maxResistance += machine.getMaxResistance()
+            if machine.getResistance() > 0:
+                counts[machine.getKind()] += 1
+                resistance += machine.getResistance()
+
+        # Direction of the current corridor; at a vertex, the direction of the last one
+        currentVertex = self._convoy.getCurrentVertex()
+        edge = self._convoy.getCurrentCorridor()
+        facingLeft = False
+        if edge is not None:
+            nextLabel = self._getOtherLabel(edge, currentVertex.getLabel())
+            nextX = self._mazeGraph.getVertexes()[nextLabel].getCoordinates()[0]
+            facingLeft = nextX < currentVertex.getCoordinates()[0]
+        elif self._convoy.getPreviousVertex() is not None:
+            previousX = self._convoy.getPreviousVertex().getCoordinates()[0]
+            facingLeft = currentVertex.getCoordinates()[0] < previousX
+
+        return {
+            "counts": counts,
+            "resistance": resistance,
+            "maxResistance": maxResistance,
+            "facingLeft": facingLeft,
+        }
+
+    # Coordinates of the remaining route for drawing: the convoy position, then the next vertexes.
+    def getRouteCoordinates(self, renderTime):
+        coordinates = [self.getConvoyPosition(renderTime)]
+        vertexes = self._mazeGraph.getVertexes()
+        route = self._convoy.getRoute()
+
+        for index in range(1, len(route)):
+            point = vertexes[route[index]].getCoordinates()
+            coordinates.append([point[0], point[1]])
+        return coordinates
+
+    # Every corridor of Gm once (each edge is shared by its two endpoints).
+    def _getCorridors(self):
+        corridors = []
+        seen = set()
+        for vertex in self._mazeGraph.getVertexes().values():
+            for edge in vertex.getEdges():
+                if edge not in seen:
+                    seen.add(edge)
+                    corridors.append(edge)
+        return corridors
+
+    # t(e) = length / velocity, in seconds.
+    def _travelTime(self, edge):
+        return edge.getLength() / edge.getVelocity()
+
+    # Endpoint of edge that is not label.
+    def _getOtherLabel(self, edge, label):
+        firstLabel, secondLabel = edge.getLabels()
+        if firstLabel == label:
+            return secondLabel
+        return firstLabel

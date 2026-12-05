@@ -1,0 +1,812 @@
+import asyncio
+from math import dist, isfinite
+
+from logic.persistence import Persistence
+from logic.convoy_manager import ConvoyManager
+from logic.deployment_manager import DeploymentManager
+from logic.event_manager import EventManager
+from logic.resource_manager import ResourceManager
+from logic.settings import Settings
+from logic.tower_planner import TowerPlanner
+from models.convoy.convoy import Convoy
+from models.convoy.robot_soldier import RobotSoldier
+from models.convoy.tank import Tank
+from models.convoy.truck import Truck
+from models.transport.helicopter import Helicopter
+from models.soldier.artilery import Artillery
+from models.soldier.infantry import Infantry
+from models.soldier.sniper import Sniper
+from models.tower.tower import Tower
+from structures.edge import Edge
+from structures.graph import Graph
+from structures.vertex import Vertex
+
+# Class that manages the game logic (Orquestator)
+class GameController:
+    def __init__(self, clock, eventManager, resourceManager, graph, towers, convoy, aiOrchestrator):
+        self._clock = clock                      # logical simulation clock (logic.clock.Clock)
+        self._eventManager = eventManager        # simulation events (logic.event_manager.EventManager)
+        self._resourceManager = resourceManager
+        self._graph = graph
+        self._towers = towers
+        self._convoy = convoy                    # enemy convoy of the match, None until it is ready
+        self._convoyRequest = None               # asyncio task that prepares the convoy while "loading"
+        self._convoyCounts = None                # {"tanks", "trucks", "robots"} of the current convoy
+        self._aiOrchestrator = aiOrchestrator    # "Generar con IA" flow (logic.ai_orchestrator.AIOrchestrator)
+        self._scenario = None                    # dictionary of the last valid scenario (AI or JSON)
+        self._editMode = "select"
+        self._phase = "edit"                     # edit -> deploy -> loading -> playing -> finished
+        self._towerPlanner = None                # result of the tower planning (logic.tower_planner.TowerPlanner)
+        self._deploymentManager = None            # ground trips and bridge events during deployment
+        self._errorMessage = ""                  # why the last scenario or settings failed, "" if they did not
+        self._matchStartTime = None               # logical clock time when the match starts
+        self._convoyManager = None               # movement of the convoy during the match
+        self._matchResult = ""                   # "" while the match goes on, "defeat" when it is lost
+        self._matchEndTime = None                # logical time when the match ended
+        # Configurable values of the game, starting with the default ones
+        self._settings = Settings(
+            dimensions=[1280, 720], k=5, do=60, theta=90, hn=3, alpha=10, tp=30,
+            budget=3000, beta=0.1, helicopterCost=200, helicopterSpeed=10,
+            towerHeight=10, watchRadius=10, corridorVelocity=5,
+        )
+
+    # Getters and setters
+    def getClock(self):
+        return self._clock
+
+    def setClock(self, clock):
+        self._clock = clock
+
+    def getEventManager(self):
+        return self._eventManager
+
+    def setEventManager(self, eventManager):
+        self._eventManager = eventManager
+
+    def getResourceManager(self):
+        return self._resourceManager
+
+    def setResourceManager(self, resourceManager):
+        self._resourceManager = resourceManager
+
+    def getGraph(self):
+        return self._graph
+
+    def setGraph(self, graph):
+        self._graph = graph
+
+    def getEditMode(self):
+        return self._editMode
+
+    def setEditMode(self, editMode):
+        self._editMode = editMode
+
+    def getPhase(self):
+        return self._phase
+
+    def setPhase(self, phase):
+        self._phase = phase
+
+    def getTowerPlanner(self):
+        return self._towerPlanner
+
+    def setTowerPlanner(self, towerPlanner):
+        self._towerPlanner = towerPlanner
+
+    def getDeploymentManager(self):
+        return self._deploymentManager
+
+    def setDeploymentManager(self, deploymentManager):
+        self._deploymentManager = deploymentManager
+
+    def getTowers(self):
+        return self._towers
+
+    def setTowers(self, towers):
+        self._towers = towers
+
+    def getConvoy(self):
+        return self._convoy
+
+    def setConvoy(self, convoy):
+        self._convoy = convoy
+
+    def getConvoyRequest(self):
+        return self._convoyRequest
+
+    def setConvoyRequest(self, convoyRequest):
+        self._convoyRequest = convoyRequest
+
+    def getConvoyCounts(self):
+        return self._convoyCounts
+
+    def setConvoyCounts(self, convoyCounts):
+        self._convoyCounts = convoyCounts
+
+    def getAiOrchestrator(self):
+        return self._aiOrchestrator
+
+    def setAiOrchestrator(self, aiOrchestrator):
+        self._aiOrchestrator = aiOrchestrator
+
+    def getScenario(self):
+        return self._scenario
+
+    def setScenario(self, scenario):
+        self._scenario = scenario
+
+    def getErrorMessage(self):
+        return self._errorMessage
+
+    def setErrorMessage(self, errorMessage):
+        self._errorMessage = errorMessage
+
+    def getSettings(self):
+        return self._settings
+
+    def setSettings(self, settings):
+        self._settings = settings
+
+    def getMatchStartTime(self):
+        return self._matchStartTime
+
+    def setMatchStartTime(self, matchStartTime):
+        self._matchStartTime = matchStartTime
+
+    def getConvoyManager(self):
+        return self._convoyManager
+
+    def setConvoyManager(self, convoyManager):
+        self._convoyManager = convoyManager
+
+    def getMatchResult(self):
+        return self._matchResult
+
+    def setMatchResult(self, matchResult):
+        self._matchResult = matchResult
+
+    def getMatchEndTime(self):
+        return self._matchEndTime
+
+    def setMatchEndTime(self, matchEndTime):
+        self._matchEndTime = matchEndTime
+
+    # Seconds of match: until now, or until the end once the match is over.
+    def getElapsedMatchTime(self):
+        if self._matchStartTime is None:
+            return 0
+        if self._matchEndTime is not None:
+            return self._matchEndTime - self._matchStartTime
+        return self._clock.getCurrentTime() - self._matchStartTime
+
+    # Turn real time into fixed logical ticks and process the due simulation events.
+    def update(self, realDelta):
+        # The convoy is prepared in the background while the "loading" screen is shown
+        if self._convoyRequest is not None and self._convoyRequest.done():
+            self._receiveConvoy()
+
+        # When the match is over the updates stop (section 11)
+        if self._clock.getStopped() or self._phase == "finished":
+            return
+
+        accumulator = self._clock.getAccumulator() + realDelta * self._clock.getScale()
+        fixedStep = self._clock.getFixedStep()
+        while accumulator >= fixedStep and self._phase != "finished":
+            accumulator = round(accumulator - fixedStep, 10)
+            # Round fixed-step time so floating-point drift does not delay due events.
+            nextTime = round(self._clock.getCurrentTime() + fixedStep, 10)
+            self._clock.setCurrentTime(nextTime)
+
+            # Each manager handles its own event types and ignores the rest
+            for event in self._eventManager.popDueEvents(self._clock.getCurrentTime()):
+                if self._deploymentManager is not None:
+                    self._deploymentManager.handleEvent(event)
+                if self._convoyManager is not None:
+                    self._convoyManager.handleEvent(event)
+                    if self._convoyManager.getExitReached():
+                        self._finishMatch("defeat", self._convoyManager.getExitTime())
+                        break
+
+        self._clock.setAccumulator(accumulator)
+
+    # End the match with result at the logical time endTime.
+    def _finishMatch(self, result, endTime):
+        self._phase = "finished"
+        self._matchResult = result
+        self._matchEndTime = endTime
+
+    
+    # --------- Commands called by the UI from the "newGame" screen ----------
+    # Build a new game whose map is generated with AI.
+    # Return True if the scenario is valid (kept in scenario); otherwise False with errorMessage.
+    async def createWithAI(self):
+        self._scenario = None
+
+        if not await self._aiOrchestrator.generateScenario():
+            self._errorMessage = self._aiOrchestrator.getErrorMessage()
+            return False
+        
+        self._loadScenario(self._aiOrchestrator.getResponse())
+        # Map generation and convoy generation are separate requests.
+        self._scenario.pop("convoy", None)
+        return True
+
+    # Build a new game whose map is loaded from the JSON file the user selected (path).
+    # Return True if the scenario is valid (kept in scenario); otherwise False with errorMessage.
+    def loadFromJSON(self, path):
+        self._scenario = None
+
+        # 2. Validate the imported JSON
+        try:
+            content = Persistence.readFile(path)
+        except (OSError, UnicodeDecodeError):
+            self._errorMessage = "No se pudo leer el archivo seleccionado."
+            return False
+        
+        errorMessage = Persistence.validateSchema(content)
+
+        # 3. Verification: invalid JSON goes back to the initial state with the error message
+        if errorMessage:
+            self._errorMessage = errorMessage
+            return False
+
+        # 4. Valid JSON schema
+        self._loadScenario(content)
+        return True
+
+    def _loadScenario(self, content):
+        self._errorMessage = ""
+        self._scenario = Persistence.parseScenario(content)
+
+        values = {}
+        for param in self._scenario["params"]:
+            values.update(param)
+        self._applySettings(values)
+
+        self._prepareMap()
+
+    # Build a new game whose map is created manually by the player.
+    # It starts with the settings screen, so there is no scenario and no error yet.
+    def createManually(self):
+        self._scenario = None
+        self._errorMessage = ""
+
+        return self.readSettings()
+
+    # --------- Commands called by the UI from the "settings" screen ----------
+    # Current settings as simple data for the UI, keyed by the "params" names of the JSON schema.
+    def readSettings(self):
+        return {
+            "config_towers": self._settings.getK(),
+            "config_score_time": self._settings.getDo(),
+            "config_angle": self._settings.getTheta(),
+            "config_helicopter_uses": self._settings.getHn(),
+            "config_evading_damage_time": self._settings.getAlpha(),
+            "config_bridges_reconstruction_time": self._settings.getTp(),
+            "config_budget": self._settings.getBudget(),
+            "config_beta": self._settings.getBeta(),
+            "config_helicopter_cost": self._settings.getHelicopterCost(),
+            "config_helicopter_speed": self._settings.getHelicopterSpeed(),
+        }
+
+    # Save the values the player typed (same keys as readSettings) into Settings.
+    # Return True if they are valid; otherwise False with errorMessage and Settings unchanged.
+    def saveSettings(self, values):
+        errorMessage = Persistence.validateSettings(values)
+        if errorMessage:
+            self._errorMessage = errorMessage
+            return False
+
+        self._errorMessage = ""
+        self._applySettings(values)
+        self._prepareMap()
+        return True
+
+    def _applySettings(self, values):
+        self._settings.setK(values["config_towers"])
+        self._settings.setDo(values["config_score_time"])
+        self._settings.setTheta(values["config_angle"])
+        self._settings.setHn(values["config_helicopter_uses"])
+        self._settings.setAlpha(values["config_evading_damage_time"])
+        self._settings.setTp(values["config_bridges_reconstruction_time"])
+        self._settings.setBudget(values["config_budget"])
+        self._settings.setBeta(values["config_beta"])
+        self._settings.setHelicopterCost(values["config_helicopter_cost"])
+        self._settings.setHelicopterSpeed(values["config_helicopter_speed"])
+
+    def _prepareMap(self):
+        self._editMode = "select"
+        self._phase = "edit"
+        self._matchStartTime = None
+        self._matchEndTime = None
+        self._matchResult = ""
+        self._convoyManager = None
+        # Events of a previous game (flights, bridges, convoy) must not reach the new managers
+        self._eventManager = EventManager()
+        if self._convoyRequest is not None:
+            self._convoyRequest.cancel()
+            self._convoyRequest = None
+        self._convoyCounts = None
+        self._convoy = None
+        self._towerPlanner = None
+        self._deploymentManager = None
+        self._towers = []
+        self._resourceManager = None
+        self._graph = {"MAZE": Graph("MAZE"), "ELEVATED": Graph("ELEVATED")}
+
+        if self._scenario is None:
+            return
+
+        for layer in self._scenario["graphs"]:
+            graph = self._graph[layer["type"]]
+            for node in layer["vertexes"]:
+                # Only elevated vertexes use z and RV; without them in the JSON, the defaults of Settings
+                height = 0
+                watchRadius = 0
+                if layer["type"] == "ELEVATED":
+                    height = node.get("height", self._settings.getTowerHeight())
+                    watchRadius = node.get("watch_radius", self._settings.getWatchRadius())
+
+                vertex = Vertex(node["id"], node["label"], node["coordinates"][:], node["type"],
+                                height=height, watchRadius=watchRadius)
+                graph.insertVertex(vertex)
+                
+        for group in self._scenario["edges"]:
+            graph = self._graph[group["graph_type"]]
+            for link in group["edges_list"]:
+                labels = (link["node1"], link["node2"])
+
+                # Maze corridor: length and velocity only
+                if group["graph_type"] == "MAZE":
+                    corridor = Edge(labels, resistance=None, times={}, length=link["length"], velocity=link["velocity"])
+                    graph.insertEdge(corridor)
+                else:
+                    # Elevated bridge: resistance, times on foot and by motorcycle, and length
+                    times = {}
+                    for item in link["times"]:
+                        times.update(item)
+
+                    graph.insertEdge(Edge(labels, link["resistance"], times, link["length"]))
+
+    # The UI supplies drawing functions; all graphics objects stay in ui/.
+    # drawGraph(graph, highlighted) also receives the edges to highlight: the watched
+    # corridors of the maze and the minimum spanning tree TE of the elevated graph.
+    def renderMap(self, drawTerrain, drawGraph):
+        coveredCorridors = set()
+        supplyTree = []
+        if self._towerPlanner is not None:
+            coveredCorridors = self._towerPlanner.getCoveredCorridors()
+            supplyTree = self._towerPlanner.getSupplyTree()
+
+        drawTerrain()
+        drawGraph(self._graph["MAZE"], coveredCorridors)
+        drawGraph(self._graph["ELEVATED"], supplyTree)
+
+    def canEdit(self, layer):
+        return (self._editMode != "finished" and
+                (layer == "ELEVATED" or (layer == "MAZE" and self._scenario is None)))
+
+    def selectLayer(self, layer):
+        if not self.canEdit(layer):
+            return False
+        
+        self._editMode = layer
+        self._errorMessage = ""
+        return True
+
+    def addMapVertex(self, coordinates):
+        if not self.canEdit(self._editMode):
+            return
+        
+        graph = self._graph[self._editMode]
+        nodes = graph.getVertexes()
+        usedIds = set()
+        for node in nodes.values():
+            usedIds.add(node.getId())
+
+        index = len(nodes) + 1
+        prefix = "M"
+        role = "NORMAL"
+        height = 0
+        watchRadius = 0
+        if self._editMode == "ELEVATED":
+            prefix = "E"
+            height = self._settings.getTowerHeight()
+            watchRadius = self._settings.getWatchRadius()
+            if not nodes:
+                role = "BASE"
+
+        while index in usedIds or prefix + str(index) in nodes:
+            index += 1
+
+        vertex = Vertex(index, prefix + str(index), list(coordinates), role,
+                        height=height, watchRadius=watchRadius)
+        graph.insertVertex(vertex)
+        self._errorMessage = ""
+
+    def markMazeVertex(self, label, role):
+        if self._editMode != "MAZE" or not self.canEdit("MAZE") or role not in ("IN", "OUT"):
+            return
+        
+        nodes = self._graph["MAZE"].getVertexes()
+        if label not in nodes:
+            return
+
+        # The new IN cannot be a direct neighbour of the OUT, and vice versa
+        oppositeRole = "OUT"
+        if role == "OUT":
+            oppositeRole = "IN"
+
+        for edge in nodes[label].getEdges():
+            for neighbourLabel in edge.getLabels():
+                if neighbourLabel != label and nodes[neighbourLabel].getType() == oppositeRole:
+                    self._errorMessage = "La entrada (IN) y la salida (OUT) no pueden estar unidas por una arista."
+                    return
+
+        for node in nodes.values():
+            if node.getType() == role:
+                node.setType("NORMAL")
+        nodes[label].setType(role)
+        self._errorMessage = ""
+
+    def getMapEdge(self, origin, destination):
+        if not self.canEdit(self._editMode):
+            return None
+        nodes = self._graph[self._editMode].getVertexes()
+        if origin in nodes:
+            for edge in nodes[origin].getEdges():
+                if edge.getLabels() in ((origin, destination), (destination, origin)):
+                    return edge
+        return None
+
+    # Create or update the edge between origin and destination in the layer being edited.
+    # value is the resistance of an elevated bridge. A maze corridor ignores it and always uses
+    # the default velocity of Settings (the manual editor does not ask for it).
+    # Return True, or False with errorMessage and nothing changed.
+    def saveMapEdge(self, origin, destination, value=None):
+        if not self.canEdit(self._editMode):
+            return False
+
+        graph = self._graph[self._editMode]
+        nodes = graph.getVertexes()
+        if origin == destination or origin not in nodes or destination not in nodes:
+            self._errorMessage = "Arrastra entre dos nodos distintos de la misma capa."
+            return False
+
+        # The entry and the exit of the maze cannot be joined directly
+        endpointTypes = {nodes[origin].getType(), nodes[destination].getType()}
+        if self._editMode == "MAZE" and endpointTypes == {"IN", "OUT"}:
+            self._errorMessage = "No se puede unir directamente la entrada (IN) con la salida (OUT)."
+            return False
+
+        if self._editMode == "MAZE":
+            value = self._settings.getCorridorVelocity()
+
+        if type(value) not in (int, float) or not isfinite(value) or value <= 0:
+            self._errorMessage = "Ingresa una resistencia mayor que cero."
+            return False
+
+        # Coordinates are metres; edge weights are simulated seconds (one per clock tick).
+        length = dist(nodes[origin].getCoordinates(), nodes[destination].getCoordinates())
+        if not isfinite(length) or length <= 0:
+            self._errorMessage = "La distancia entre los nodos debe ser positiva y finita."
+            return False
+
+        edge = self.getMapEdge(origin, destination)
+
+        # Maze corridor: length and velocity only, t(e) = length / velocity
+        if self._editMode == "MAZE":
+            if edge is None:
+                corridor = Edge(labels=(origin, destination), resistance=None, times={}, length=length, velocity=value)
+                graph.insertEdge(corridor)
+            else:
+                edge.setLength(length)
+                edge.setVelocity(value)
+
+            self._errorMessage = ""
+            return True
+
+        # Elevated bridge: resistance, and times on foot (5 km/h) and by motorcycle (three times faster)
+        resistance = value
+        walkingMetresPerSecond = 5 * 1000 / 3600
+        walkingTime = length / walkingMetresPerSecond
+        times = {"feet": walkingTime, "motorcycle": walkingTime / 3}
+
+        if edge is None:
+            graph.insertEdge(Edge(labels=(origin, destination), resistance=resistance, times=times, length=length))
+        else:
+            # The rebuilt bridge goes back to the resistance typed here
+            edge.setResistance(resistance)
+            edge.setMaxResistance(resistance)
+            edge.setLength(length)
+            edge.setTimes(times)
+
+        self._errorMessage = ""
+        return True
+
+    # Close the map editor and plan the towers (TE, S(p) rounds).
+    # Return True and go to the "deploy" phase, or False with errorMessage and nothing changed.
+    def finishMap(self):
+        if self._phase != "edit":
+            return False
+
+        roles = []
+        for node in self._graph["MAZE"].getVertexes().values():
+            roles.append(node.getType())
+
+        if roles.count("IN") != 1 or roles.count("OUT") != 1:
+            self._errorMessage = "Marca un nodo IN y otro OUT en el laberinto antes de finalizar."
+            return False
+
+        # Both graphs must be connected before buying soldiers. A connected maze also
+        # guarantees the path between the entry and the exit (statement, section 3).
+        if not self._graph["MAZE"].isConnected():
+            self._errorMessage = "El laberinto (Gm) debe ser conexo: desde cualquier nodo se debe poder llegar a todos los demás."
+            return False
+
+        if not self._graph["ELEVATED"].isConnected():
+            self._errorMessage = "El grafo elevado (Ge) debe ser conexo: desde cualquier nodo se debe poder llegar a todos los demás."
+            return False
+
+        planner = TowerPlanner(
+            elevatedGraph=self._graph["ELEVATED"],
+            mazeGraph=self._graph["MAZE"],
+            scoreTime=self._settings.getDo(),
+            maxTowers=self._settings.getK(),
+        )
+        errorMessage = planner.plan()
+        if errorMessage:
+            self._errorMessage = errorMessage
+            return False
+
+        self._towerPlanner = planner
+        self._towers = self._buildTowers()
+        self._resourceManager = ResourceManager(self._settings.getBudget(), self._buildCosts())
+        baseLabel = self._towerPlanner.getBaseLabel()
+        self._deploymentManager = DeploymentManager(
+            elevatedGraph=self._graph["ELEVATED"],
+            towers=self._towers,
+            resourceManager=self._resourceManager,
+            eventManager=self._eventManager,
+            clock=self._clock,
+            settings=self._settings,
+            baseLabel=baseLabel,
+            helicopter=Helicopter(
+                velocity=self._settings.getHelicopterSpeed(),
+                cost=self._settings.getHelicopterCost(),
+                remainingUses=self._settings.getHn(),
+            ),
+        )
+        self._editMode = "finished"
+        self._phase = "deploy"
+        self._errorMessage = ""
+        return True
+
+    # One Tower per chosen position; its vertex changes to "TOWER".
+    def _buildTowers(self):
+        towers = []
+        vertexes = self._graph["ELEVATED"].getVertexes()
+        for label in self._towerPlanner.getTowerLabels():
+            vertex = vertexes[label]
+            vertex.setType("TOWER")
+            towers.append(Tower(label, vertex.getHeight(), vertex.getWatchRadius()))
+        return towers
+
+    # Soldier class of each kind the player can buy. A new kind only needs a new entry.
+    def _soldierClasses(self):
+        return {"infantry": Infantry, "sniper": Sniper, "artillery": Artillery}
+
+    # Price of each soldier kind (taken from its class) and of one helicopter flight.
+    def _buildCosts(self):
+        costs = {}
+        for kind, soldierClass in self._soldierClasses().items():
+            costs[kind] = soldierClass(coordinates=[0, 0]).getCost()
+
+        costs["helicopterFlight"] = self._settings.getHelicopterCost()
+        return costs
+
+    # Places still free in the towers, counting occupants, reservations and the soldiers
+    # already bought that wait in the inventory (every one of them must reach a tower).
+    def _freeTowerSlots(self):
+        freeSlots = 0
+        for tower in self._towers:
+            freeSlots += tower.getCapacity() - len(tower.getSoldiers()) - tower.getReservationQueue().size()
+
+        return freeSlots - len(self._resourceManager.getInventory())
+
+    # --------- Commands called by the UI in the "deploy" phase ----------
+    # Buy a soldier of kind ("infantry", "sniper" or "artillery"); it appears at the base.
+    # Return True, or False with errorMessage and nothing changed.
+    def buySoldier(self, kind):
+        if self._phase != "deploy" or self._resourceManager is None:
+            return False
+
+        soldierClasses = self._soldierClasses()
+        if kind not in soldierClasses:
+            self._errorMessage = "Tipo de soldado desconocido."
+            return False
+
+        if not self._towers:
+            self._errorMessage = "No hay torres: no se pueden comprar soldados."
+            return False
+
+        if self._freeTowerSlots() <= 0:
+            self._errorMessage = "Las torres no tienen cupo para más soldados (3 por torre)."
+            return False
+
+        baseLabel = self._towerPlanner.getBaseLabel()
+        baseCoordinates = self._graph["ELEVATED"].getVertexes()[baseLabel].getCoordinates()
+        soldier = soldierClasses[kind](coordinates=list(baseCoordinates))
+
+        if not self._resourceManager.purchase(soldier):
+            self._errorMessage = self._resourceManager.getErrorMessage()
+            return False
+
+        self._errorMessage = ""
+        return True
+
+    # Send the soldiers at inventoryIndexes to towerLabel with transport ("feet", "motorcycle"
+    # or "helicopter"). Return True, or False with errorMessage and nothing changed.
+    def orderTransport(self, inventoryIndexes, towerLabel, transport):
+        if self._phase != "deploy" or self._deploymentManager is None:
+            self._errorMessage = "Los traslados solo se pueden ordenar durante el despliegue."
+            return False
+
+        result = self._deploymentManager.orderTransport(inventoryIndexes, towerLabel, transport)
+        self._errorMessage = self._deploymentManager.getErrorMessage()
+        return result
+
+    # Begin the match only after every purchased soldier has reached a tower.
+    def startMatch(self):
+        if self._phase != "deploy":
+            self._errorMessage = "La partida solo se puede iniciar durante el despliegue."
+            return False
+
+        if self._resourceManager.getInventory():
+            self._errorMessage = "Todavía hay soldados en el inventario: envíalos a una torre."
+            return False
+
+        if self._deploymentManager.hasSoldiersTravelling():
+            self._errorMessage = "Espera a que todos los soldados lleguen a sus torres."
+            return False
+
+        soldiersInTowers = 0
+        for tower in self._towers:
+            soldiersInTowers += len(tower.getSoldiers())
+        if soldiersInTowers == 0:
+            self._errorMessage = "Despliega al menos un soldado antes de iniciar."
+            return False
+
+        entry = None
+        for vertex in self._graph["MAZE"].getVertexes().values():
+            if vertex.getType() == "IN":
+                entry = vertex
+        if entry is None:
+            self._errorMessage = "Falta la entrada del laberinto para colocar el convoy."
+            return False
+
+        # Convoy of the JSON file, or None so that Groq chooses it
+        counts = None
+        if self._scenario is not None:
+            counts = self._scenario.get("convoy")
+
+        # The match time starts in _receiveConvoy, when the convoy is ready
+        self._convoyRequest = asyncio.create_task(self._prepareConvoy(counts, soldiersInTowers, entry))
+        self._phase = "loading"
+        self._errorMessage = ""
+        return True
+
+    # Background task of startMatch: ask Groq for the counts when the scenario has none and
+    # build the machines. Return (counts, Convoy), or None with the error in the AIOrchestrator.
+    async def _prepareConvoy(self, counts, deployedSoldiers, entry):
+        if counts is None:
+            if not await self._aiOrchestrator.generateConvoy(deployedSoldiers):
+                return None
+            # generateConvoy already validated the answer with Persistence
+            counts = Persistence.parseScenario(self._aiOrchestrator.getResponse())["convoy"]
+
+        # Ids follow the order tanks, trucks, robots: attack ties are broken by id
+        machines = []
+        for kind, machineClass in (("tanks", Tank), ("trucks", Truck), ("robots", RobotSoldier)):
+            for _ in range(counts[kind]):
+                machines.append(machineClass(len(machines) + 1))
+
+        return counts, Convoy(machines, entry)
+
+    # Cancel the convoy request and close the Groq client when the window closes.
+    async def close(self):
+        request = self._convoyRequest
+        if request is not None:
+            request.cancel()
+            await asyncio.gather(request, return_exceptions=True)
+            self._convoyRequest = None
+
+        await self._aiOrchestrator.close()
+
+    # Called by update when the convoy task ends: start the match, or go back to "deploy".
+    def _receiveConvoy(self):
+        request = self._convoyRequest
+        self._convoyRequest = None
+
+        # None: Groq failed (its message is in the AIOrchestrator). Exception: unexpected error
+        try:
+            result = request.result()
+            message = ""
+            if result is None:
+                message = self._aiOrchestrator.getErrorMessage()
+        except Exception:
+            result = None
+            message = "No se pudo preparar el convoy."
+
+        if result is None:
+            self._phase = "deploy"
+            self._errorMessage = message + " Pulsa Iniciar partida para reintentar."
+            return
+
+        counts, convoy = result
+        self._convoy = convoy
+        self._convoyCounts = counts
+        if self._scenario is not None:
+            self._scenario["convoy"] = counts
+
+        exitLabel = None
+        for vertex in self._graph["MAZE"].getVertexes().values():
+            if vertex.getType() == "OUT":
+                exitLabel = vertex.getLabel()
+
+        self._convoyManager = ConvoyManager(
+            mazeGraph=self._graph["MAZE"],
+            elevatedGraph=self._graph["ELEVATED"],
+            towers=self._towers,
+            convoy=convoy,
+            eventManager=self._eventManager,
+            settings=self._settings,
+            exitLabel=exitLabel,
+        )
+
+        # The 300 s limit counts from here, not from the click: the wait for Groq is not match time
+        self._phase = "playing"
+        self._matchStartTime = self._clock.getCurrentTime()
+        self._convoyManager.start(self._matchStartTime)
+
+    # A tower is full when occupants and reserved places reach its capacity.
+    def isTowerFull(self, towerLabel):
+        for tower in self._towers:
+            if tower.getVertexLabel() == towerLabel:
+                occupied = len(tower.getSoldiers()) + tower.getReservationQueue().size()
+                return occupied >= tower.getCapacity()
+        return False
+
+    # Convoy position and remaining route for drawing, or None before the match.
+    def getConvoyPosition(self):
+        if self._convoyManager is None:
+            return None
+
+        renderTime = self._clock.getCurrentTime() + self._clock.getAccumulator()
+        return self._convoyManager.getConvoyPosition(renderTime)
+
+    def getConvoyRouteCoordinates(self):
+        if self._convoyManager is None:
+            return []
+
+        renderTime = self._clock.getCurrentTime() + self._clock.getAccumulator()
+        return self._convoyManager.getRouteCoordinates(renderTime)
+
+    # Live machines of each kind, resistance and direction of the convoy, or None before the match.
+    def getConvoyFormation(self):
+        if self._convoyManager is None:
+            return None
+        return self._convoyManager.getFormation()
+
+    # Why the convoy chose its last corridor, "" before the match.
+    def getConvoyDecision(self):
+        if self._convoyManager is None:
+            return ""
+        return self._convoyManager.getLastDecision()
+
+    def getTravellers(self):
+        if self._deploymentManager is None:
+            return []
+
+        renderTime = self._clock.getCurrentTime() + self._clock.getAccumulator()
+        return self._deploymentManager.getTravellers(renderTime)

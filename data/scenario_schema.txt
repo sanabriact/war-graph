@@ -1,0 +1,101 @@
+{
+    "params": [
+        { "config_towers": number > 1 },
+        { "config_score_time": number > 0 },
+        { "config_angle": 0 <= number <= 360 },
+        { "config_helicopter_uses": number >= 0 },
+        { "config_evading_damage_time": number >= 0 },
+        { "config_bridges_reconstruction_time": number > 0 },
+        { "config_budget": number >= 0 },
+        { "config_beta": number >= 0 },
+        { "config_helicopter_cost": number >= 0 },
+        { "config_helicopter_speed": number > 0 }
+    ],
+    "convoy": {
+        "tanks": integer >= 0,
+        "trucks": integer >= 0,
+        "robots": integer >= 0
+    },
+    "graphs": [
+        {
+            "type": "MAZE",
+            "vertexes": [
+                {
+                    "id": number >= 0,
+                    "label": string,
+                    "coordinates": [number > 0, number > 0],
+                    "type": "IN" or "OUT" or "NORMAL"
+                },
+                ...
+            ]
+        },
+        {
+            "type": "ELEVATED",
+            "vertexes": [
+                {
+                    "id": number >= 0,
+                    "label": string,
+                    "coordinates": [number > 0, number > 0],
+                    "type": "BASE" or "TOWER" or "CANDIDATE" or "NORMAL",
+                    "height": number >= 0,
+                    "watch_radius": number > 0
+                },
+                ...
+            ]
+        }
+    ],
+    "edges": [
+        {
+            "graph_type": "MAZE",
+            "edges_list": [
+                {
+                    "node1": string,
+                    "node2": string,
+                    "length": number > 0,
+                    "velocity": number > 0
+                },
+                ...
+            ]
+        },
+        {
+            "graph_type": "ELEVATED",
+            "edges_list": [
+                {
+                    "node1": string,
+                    "node2": string,
+                    "times": [
+                        { "feet": number },
+                        { "motorcycle": number }
+                    ],
+                    "resistance": number > 0,
+                    "length": number > 0
+                },
+                ...
+            ]
+        }
+    ]
+}
+
+Rules:
+- "convoy" is optional before a match. If present, it contains exactly the three counts
+  above, with at least 1 and at most 256 machines in total. If omitted, Groq supplies it
+  at match start.
+- "type" of a vertex is a single string, not a list.
+- MAZE: exactly one vertex of type "IN" (the entry of the maze), exactly one vertex
+  of type "OUT" (the exit of the maze), and every other vertex is "NORMAL".
+- MAZE: there must be no edge directly connecting the "IN" vertex and the "OUT" vertex.
+  The path from the entry to the exit always goes through at least one "NORMAL" vertex.
+- Graphs are undirected: the order of "node1" and "node2" in an edge does not matter.
+- Every graph (MAZE and ELEVATED) is connected: from any vertex every other vertex of the
+  same graph can be reached through its edges. No vertex or group of vertexes is isolated.
+- ELEVATED: exactly one vertex of type "BASE" and every other vertex starts as "NORMAL".
+  "TOWER" and "CANDIDATE" are not generated: they appear later during the game.
+- "node1" and "node2" are the "label" of vertexes of the same graph ("graph_type").
+- Units: coordinates, "length", "height" and "watch_radius" are metres; "times" and the
+  config times are seconds; "config_helicopter_speed" is metres per second;
+  "config_budget" and "config_helicopter_cost" are coins (the cost is paid for each flight).
+- ELEVATED: "height" is the height z of a tower built on the vertex and "watch_radius" its
+  watch radius RV. Both are optional: when missing, the game uses 10 metres.
+- Every ELEVATED edge is a bridge: "resistance" is its maximum resistance.
+- MAZE edges are corridors with only "length" and "velocity" (metres per second):
+  they have no "resistance" and no "times". Their travel time is length / velocity.

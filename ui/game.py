@@ -46,7 +46,7 @@ class Game:
         self._edgeEndpoints = None
         dialog = self._edgeDialogRect()
         self._edgeInputs = [
-            NumberInput("resistance", "Resistencia", (dialog.centerx, dialog.y + 75, 150, 40), allowDecimals=True)
+            NumberInput("resistance", "Resistencia", (dialog.centerx, dialog.y + 75, 150, 40), allowDecimals=False)
         ]
         self._buttons = self._createButtons()
         self._fileSelector = FileSelector("Seleccionar escenario JSON", [("JSON", "*.json")]) # File explorer for the "Cargar desde JSON" button
@@ -261,6 +261,7 @@ class Game:
                 Button("editMaze", "Crear laberinto (Gm)", (panelX, 130, panelWidth, 44)),
                 Button("editElevated", "Editar elevado (Ge)", (panelX, 186, panelWidth, 44)),
                 Button("finishMap", "Finalizar creación", (panelX, 242, panelWidth, 44)),
+                Button("backToMenu", "Volver al menú", (panelX, 298, panelWidth, 44)),
                 # Shop of the "deploy" phase: one button at the right of each card of shopRows
                 Button("buyInfantry", "Comprar", (panelX + panelWidth - 88, self._shopRows["infantry"] + 8, 80, 30)),
                 Button("buySniper", "Comprar", (panelX + panelWidth - 88, self._shopRows["sniper"] + 8, 80, 30)),
@@ -287,10 +288,10 @@ class Game:
         leftX = self._dimensions[0] // 2 - 220
         rightX = self._dimensions[0] - 220
         return [
-            NumberInput("config_towers", "Máximo de torres (K)", (leftX, 200, width, height), allowDecimals=True),
+            NumberInput("config_towers", "Máximo de torres (K)", (leftX, 200, width, height), allowDecimals=False),
             NumberInput("config_score_time", "Tiempo de referencia (D0)", (leftX, 250, width, height), True),
             NumberInput("config_angle", "Ángulo (theta)", (leftX, 300, width, height), True),
-            NumberInput("config_helicopter_uses", "Usos del helicóptero (hn)", (leftX, 350, width, height), allowDecimals=True),
+            NumberInput("config_helicopter_uses", "Usos del helicóptero (hn)", (leftX, 350, width, height), allowDecimals=False),
             NumberInput("config_evading_damage_time", "Penalización por daño (alpha)", (leftX, 400, width, height), True),
             NumberInput("config_bridges_reconstruction_time", "Reconstrucción de puentes (tp)", (leftX, 450, width, height), True),
             NumberInput("config_budget", "Presupuesto inicial", (rightX, 200, width, height), allowDecimals=False),
@@ -363,7 +364,7 @@ class Game:
         if screenName != "game":
             return buttons
 
-        editorButtons = ("editMaze", "editElevated", "finishMap")
+        editorButtons = ("editMaze", "editElevated", "finishMap", "backToMenu")
         shopButtons = ("buyInfantry", "buySniper", "buyArtillery")
         orderButtons = ("orderFeet", "orderMotorcycle", "orderHelicopter")
         phase = self._orchestrator.getPhase()
@@ -519,6 +520,10 @@ class Game:
                 self._orchestrator.selectLayer("MAZE")
             elif buttonId == "editElevated":
                 self._orchestrator.selectLayer("ELEVATED")
+            elif buttonId == "backToMenu":
+                # The unfinished map is discarded: choosing a new game prepares a fresh one
+                self._orchestrator.setErrorMessage("")
+                self._currentScreen = "newGame"
             elif buttonId == "buyInfantry":
                 self._orchestrator.buySoldier("infantry")
             elif buttonId == "buySniper":

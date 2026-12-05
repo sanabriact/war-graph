@@ -107,10 +107,11 @@ class Persistence:
     @staticmethod
     def _settingsRules():
         return {
-            "config_towers": (lambda value: value > 1, "mayor que 1"),
+            # K and hn count towers and flights, so they must be whole numbers (K = 2.5 allowed 3 towers)
+            "config_towers": (lambda value: isinstance(value, int) and value >= 1, "entero mayor o igual a 1"),
             "config_score_time": (lambda value: value > 0, "mayor que 0"),
             "config_angle": (lambda value: 0 <= value <= 360, "entre 0 y 360"),
-            "config_helicopter_uses": (lambda value: value >= 0, "mayor o igual a 0"),
+            "config_helicopter_uses": (lambda value: isinstance(value, int) and value >= 0, "entero mayor o igual a 0"),
             "config_evading_damage_time": (lambda value: value >= 0, "mayor o igual a 0"),
             "config_bridges_reconstruction_time": (lambda value: value > 0, "mayor que 0"),
             "config_budget": (lambda value: value >= 0, "mayor o igual a 0"),
@@ -314,13 +315,20 @@ class Persistence:
         times = edge.get("times")
         if (not isinstance(times, list) or len(times) != 2
                 or not isinstance(times[0], dict) or list(times[0].keys()) != ["feet"]
-                or not isinstance(times[1], dict) or list(times[1].keys()) != ["motorcycle"]
-                or not Persistence._isNumber(times[0]["feet"])
-                or not Persistence._isNumber(times[1]["motorcycle"])):
+                or not isinstance(times[1], dict) or list(times[1].keys()) != ["motorcycle"]):
             return edgeName + ", \"times\" debe ser [{\"feet\": número}, {\"motorcycle\": número}]."
 
-        for key in ("resistance", "length"):
-            value = edge.get(key)
-            if not Persistence._isNumber(value) or value <= 0:
-                return edgeName + ", \"" + key + "\" debe ser un número mayor que 0."
+        # The times are weights of Dijkstra: a negative one would make it fail
+        for transport, value in (("feet", times[0]["feet"]), ("motorcycle", times[1]["motorcycle"])):
+            if not Persistence._isNumber(value) or not isfinite(value) or value <= 0:
+                return edgeName + ", el tiempo \"" + transport + "\" debe ser un número mayor que 0."
+
+        length = edge.get("length")
+        if not Persistence._isNumber(length) or not isfinite(length) or length <= 0:
+            return edgeName + ", \"length\" debe ser un número mayor que 0."
+
+        # The statement asks for whole, positive bridge resistances (section 3)
+        resistance = edge.get("resistance")
+        if type(resistance) is not int or resistance <= 0:
+            return edgeName + ", \"resistance\" debe ser un entero mayor que 0."
         return ""

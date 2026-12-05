@@ -1,4 +1,4 @@
-from structures import Queue
+from structures.queue import Queue
 
 # Undirected weighted graph (MAZE or ELEVATED). Vertexes are kept by label and
 # each edge is shared by its two endpoints. Only available edges are used by the algorithms.

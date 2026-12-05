@@ -207,15 +207,19 @@ class GameController:
             nextTime = round(self._clock.getCurrentTime() + fixedStep, 10)
             self._clock.setCurrentTime(nextTime)
 
-            # Each manager handles its own event types and ignores the rest
-            for event in self._eventManager.popDueEvents(self._clock.getCurrentTime()):
+            # Due events one at a time, in (time, priority, sequence) order: the ones a handler
+            # schedules for this tick are processed in their place. Each manager handles its own types
+            event = self._eventManager.popNextDue(self._clock.getCurrentTime())
+            while event is not None and self._phase != "finished":
                 if self._deploymentManager is not None:
                     self._deploymentManager.handleEvent(event)
                 if self._convoyManager is not None:
                     self._convoyManager.handleEvent(event)
                     if self._convoyManager.getExitReached():
                         self._finishMatch("defeat", self._convoyManager.getExitTime())
-                        break
+
+                if self._phase != "finished":
+                    event = self._eventManager.popNextDue(self._clock.getCurrentTime())
 
         self._clock.setAccumulator(accumulator)
 
@@ -500,11 +504,11 @@ class GameController:
             self._errorMessage = "No se puede unir directamente la entrada (IN) con la salida (OUT)."
             return False
 
+        # Maze corridors use the default velocity; bridges need a whole, positive resistance (section 3)
         if self._editMode == "MAZE":
             value = self._settings.getCorridorVelocity()
-
-        if type(value) not in (int, float) or not isfinite(value) or value <= 0:
-            self._errorMessage = "Ingresa una resistencia mayor que cero."
+        elif type(value) is not int or value <= 0:
+            self._errorMessage = "Ingresa una resistencia entera mayor que cero."
             return False
 
         # Coordinates are metres; edge weights are simulated seconds (one per clock tick).
@@ -578,6 +582,12 @@ class GameController:
         errorMessage = planner.plan()
         if errorMessage:
             self._errorMessage = errorMessage
+            return False
+
+        # Without towers nothing can be bought or deployed, so the map stays in the editor
+        if not planner.getTowerLabels():
+            self._errorMessage = ("Ningún nodo elevado vigila un corredor: acerca los nodos de Ge "
+                                  "al laberinto o aumenta su radio de vigilancia RV.")
             return False
 
         self._towerPlanner = planner

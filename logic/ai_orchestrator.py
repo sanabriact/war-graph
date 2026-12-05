@@ -141,7 +141,8 @@ class AIOrchestrator:
             "   - MAZE edges are corridors with only \"length\" and \"velocity\", both numbers greater than 0. "
             "They never have \"resistance\" or \"times\".\n"
             "   - ELEVATED edges are bridges: \"times\" has exactly two objects in this order: {\"feet\": number} and "
-            "{\"motorcycle\": number}, and \"resistance\" and \"length\" are numbers greater than 0.\n"
+            "{\"motorcycle\": number}, both greater than 0; \"length\" is a number greater than 0 and "
+            "\"resistance\" is a whole number greater than 0.\n"
             "5. Omit the optional convoy field. Its composition is requested separately at match start.\n"
             "6. Answer only with the JSON object: no comments, no \"...\", no markdown and no extra text."
         )

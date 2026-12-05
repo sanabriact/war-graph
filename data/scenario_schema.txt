@@ -1,9 +1,9 @@
 {
     "params": [
-        { "config_towers": number > 1 },
+        { "config_towers": integer >= 1 },
         { "config_score_time": number > 0 },
         { "config_angle": 0 <= number <= 360 },
-        { "config_helicopter_uses": number >= 0 },
+        { "config_helicopter_uses": integer >= 0 },
         { "config_evading_damage_time": number >= 0 },
         { "config_bridges_reconstruction_time": number > 0 },
         { "config_budget": number >= 0 },
@@ -64,10 +64,10 @@
                     "node1": string,
                     "node2": string,
                     "times": [
-                        { "feet": number },
-                        { "motorcycle": number }
+                        { "feet": number > 0 },
+                        { "motorcycle": number > 0 }
                     ],
-                    "resistance": number > 0,
+                    "resistance": integer > 0,
                     "length": number > 0
                 },
                 ...
@@ -96,6 +96,6 @@ Rules:
   "config_budget" and "config_helicopter_cost" are coins (the cost is paid for each flight).
 - ELEVATED: "height" is the height z of a tower built on the vertex and "watch_radius" its
   watch radius RV. Both are optional: when missing, the game uses 10 metres.
-- Every ELEVATED edge is a bridge: "resistance" is its maximum resistance.
+- Every ELEVATED edge is a bridge: "resistance" is its maximum resistance, a whole number.
 - MAZE edges are corridors with only "length" and "velocity" (metres per second):
   they have no "resistance" and no "times". Their travel time is length / velocity.

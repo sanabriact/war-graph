@@ -64,18 +64,20 @@ class PanelRenderer:
         }
         screen.blit(self._textFont.render(statuses[editMode], True, (246, 198, 98)), (x, 75))
 
+        # Each text starts under the previous one, so a long error never covers the help
+        y = 370
         if editMode in ("MAZE", "ELEVATED"):
-            self._drawText(screen, panel, "Haz clic para crear un nodo. Arrastra entre dos nodos para crear o editar su arista.", 380)
+            y = self._drawText(screen, panel, "Haz clic para crear un nodo. Arrastra entre dos nodos para crear o editar su arista.", y) + 10
         if editMode == "MAZE":
-            self._drawText(screen, panel, "Sobre un nodo, pulsa I para marcar IN u O para marcar OUT.", 465)
+            y = self._drawText(screen, panel, "Sobre un nodo, pulsa I para marcar IN u O para marcar OUT.", y) + 10
         if editMode == "ELEVATED":
-            self._drawText(
+            y = self._drawText(
                 screen, panel,
                 "El círculo de cada nodo es su radio de vigilancia RV: vigila los corredores cuyo punto blanco quede dentro.",
-                465, (190, 186, 178),
-            )
+                y, (190, 186, 178),
+            ) + 10
         if errorMessage:
-            self._drawText(screen, panel, errorMessage, 550, (255, 152, 143))
+            self._drawText(screen, panel, errorMessage, y + 6, (255, 152, 143))
 
     # Card at the top of the map with the result of the tower planning: only the colour legend
     # of the map, or a warning when no tower was chosen.

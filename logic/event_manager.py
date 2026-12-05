@@ -34,14 +34,15 @@ class EventManager:
         # Lazy cancellation: the event stays in the heap and is skipped when popped.
         event.setCancelled(True)
 
-    def popDueEvents(self, currentTime):
-        # Remove and return, in order, every non-cancelled event with time <= currentTime.
-        dueEvents = []
+    def popNextDue(self, currentTime):
+        # Remove and return the earliest non-cancelled event with time <= currentTime, or None.
+        # One event at a time: an event scheduled by a handler is ordered with the ones still
+        # in the queue, so it cannot be processed after a later event of the same tick.
         while not self._eventQueue.isEmpty() and self._eventQueue.next().getTime() <= currentTime:
             event = self._eventQueue.dequeue()
             if not event.getCancelled():
-                dueEvents.append(event)
-        return dueEvents
+                return event
+        return None
 
     def hasPendingEvents(self):
         return not self._eventQueue.isEmpty()

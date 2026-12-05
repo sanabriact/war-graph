@@ -18,6 +18,13 @@ class Edge:
     def setLabels(self, labels):
         self._labels = labels
 
+    # Endpoint that is not label (label itself for a self-loop). Used by Graph and both managers.
+    def getOtherLabel(self, label):
+        firstLabel, secondLabel = self._labels
+        if firstLabel == label:
+            return secondLabel
+        return firstLabel
+
     def getAvailable(self):
         return self._available
 

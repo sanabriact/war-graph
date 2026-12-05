@@ -47,3 +47,11 @@ class Tower:
 
     def setReservationQueue(self, reservationQueue):
         self._reservationQueue = reservationQueue
+
+    # Places taken: soldiers inside plus the ones on their way (reservations). The single place
+    # of this rule, so a reserved place is never counted as free (section 7).
+    def getOccupiedSlots(self):
+        return len(self._soldiers) + self._reservationQueue.size()
+
+    def getFreeSlots(self):
+        return self._capacity - self.getOccupiedSlots()

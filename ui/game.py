@@ -64,18 +64,6 @@ class Game:
     def setFps(self, fps):
         self._fps = fps
 
-    def getClock(self):
-        return self._clock
-
-    def setClock(self, clock):
-        self._clock = clock
-
-    def getEventManager(self):
-        return self._eventManager
-
-    def setEventManager(self, eventManager):
-        self._eventManager = eventManager
-
     def getScreen(self):
         return self._screen
 

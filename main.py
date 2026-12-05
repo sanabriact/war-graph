@@ -18,10 +18,14 @@ config = dotenv_values(".env")
 api_key = config.get("GROQ_API_KEY")
 model = config.get("GROQ_MODEL")
 
-if not api_key or not model:
-    raise RuntimeError("GROQ_API_KEY or GROQ_MODEL in .env file are missing.")
+# Without the key or the model the game still starts: manual maps and JSON files with a
+# convoy work, and AIOrchestrator reports the missing configuration when Groq is needed.
+if api_key and model:
+    client = AsyncGroq(api_key=api_key)
+else:
+    client = None
+    print("GROQ_API_KEY or GROQ_MODEL in .env file are missing: Groq features are disabled.")
 
-client = AsyncGroq(api_key=api_key)
 ai_orchestrator = AIOrchestrator(client, model)
 
 # Initialize orchestrator

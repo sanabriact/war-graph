@@ -53,6 +53,9 @@ class AIOrchestrator:
         self._response = None
         self._errorMessage = ""
 
+        if not self.hasClient():
+            return False
+
         # Prompt construction
         try:
             schema = self.loadSchema()
@@ -163,6 +166,9 @@ class AIOrchestrator:
         self._response = None
         self._errorMessage = ""
 
+        if not self.hasClient():
+            return False
+
         prompt = self.buildConvoyPrompt(deployedSoldiers)
 
         # Same time limit as the scenario call, so the loading screen cannot wait forever
@@ -192,7 +198,16 @@ class AIOrchestrator:
 
     # Close the HTTP connections of the client when the game window closes.
     async def close(self):
-        await self._client.close()
+        if self._client is not None:
+            await self._client.close()
+
+    # main.py passes None when the .env has no GROQ_API_KEY or GROQ_MODEL: the game still
+    # starts and only the Groq features fail with this message.
+    def hasClient(self):
+        if self._client is None:
+            self._errorMessage = "Falta configurar GROQ_API_KEY y GROQ_MODEL en el archivo .env."
+            return False
+        return True
 
     # System and user messages of a model call.
     def _messages(self, prompt):

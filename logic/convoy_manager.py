@@ -101,7 +101,7 @@ class ConvoyManager:
     def _onCorridorEnd(self, edge, eventTime):
         convoy = self._convoy
         currentLabel = convoy.getCurrentVertex().getLabel()
-        nextLabel = self._getOtherLabel(edge, currentLabel)
+        nextLabel = edge.getOtherLabel(currentLabel)
 
         # Update the state of the convoy
         convoy.setPreviousVertex(convoy.getCurrentVertex())
@@ -149,7 +149,7 @@ class ConvoyManager:
 
         route = self._buildRoute(nextLabel, distances)
         self._convoy.setRoute(route)
-        self._lastDecision = self._describeDecision(route, distances, avoidedLabel)
+        self._lastDecision = self._describeDecision(route, distances, avoidedLabel, edge)
         self._scheduleCorridor(edge, startTime)
 
     # w(e) = t(e) + alpha * P(e) of every corridor, with the soldiers that are in towers now.
@@ -157,7 +157,7 @@ class ConvoyManager:
         alpha = self._settings.getAlpha()
         vertexes = self._mazeGraph.getVertexes()
 
-        for edge in self._getCorridors():
+        for edge in self._mazeGraph.getEdges():
             firstLabel, secondLabel = edge.getLabels()
             startPoint = vertexes[firstLabel].getCoordinates()
             endPoint = vertexes[secondLabel].getCoordinates()
@@ -206,7 +206,7 @@ class ConvoyManager:
 
         for edge in convoy.getCurrentVertex().getEdges():
             if edge.getAvailable():
-                nextLabel = self._getOtherLabel(edge, currentLabel)
+                nextLabel = edge.getOtherLabel(currentLabel)
                 cost = edge.getConvoyWeight() + distances[nextLabel][1]
                 if cost != float("inf"):
                     if nextLabel == previousLabel:
@@ -237,16 +237,14 @@ class ConvoyManager:
         return route
 
     # Text for the UI: where the convoy is going and why its route changed (section 13).
-    def _describeDecision(self, route, distances, avoidedLabel):
+    # edge is the chosen corridor: with parallel corridors only its weight counts.
+    def _describeDecision(self, route, distances, avoidedLabel, edge):
         currentLabel = route[0]
         # ">" and not an arrow: the fonts of the panel do not have the arrow character
         routeText = " > ".join(route)
 
         # w(current, next) + cost from next to the exit
-        totalCost = distances[route[1]][1]
-        for edge in self._convoy.getCurrentVertex().getEdges():
-            if self._getOtherLabel(edge, currentLabel) == route[1]:
-                totalCost += edge.getConvoyWeight()
+        totalCost = edge.getConvoyWeight() + distances[route[1]][1]
 
         text = "En " + currentLabel + " elige " + routeText + " (costo " + format(totalCost, ".1f") + " s)."
         previousVertex = self._convoy.getPreviousVertex()
@@ -281,7 +279,7 @@ class ConvoyManager:
         if edge is None:
             return [startPoint[0], startPoint[1]]
 
-        nextLabel = self._getOtherLabel(edge, currentLabel)
+        nextLabel = edge.getOtherLabel(currentLabel)
         endPoint = self._mazeGraph.getVertexes()[nextLabel].getCoordinates()
 
         progress = 1.0
@@ -313,7 +311,7 @@ class ConvoyManager:
         edge = self._convoy.getCurrentCorridor()
         facingLeft = False
         if edge is not None:
-            nextLabel = self._getOtherLabel(edge, currentVertex.getLabel())
+            nextLabel = edge.getOtherLabel(currentVertex.getLabel())
             nextX = self._mazeGraph.getVertexes()[nextLabel].getCoordinates()[0]
             facingLeft = nextX < currentVertex.getCoordinates()[0]
         elif self._convoy.getPreviousVertex() is not None:
@@ -338,24 +336,6 @@ class ConvoyManager:
             coordinates.append([point[0], point[1]])
         return coordinates
 
-    # Every corridor of Gm once (each edge is shared by its two endpoints).
-    def _getCorridors(self):
-        corridors = []
-        seen = set()
-        for vertex in self._mazeGraph.getVertexes().values():
-            for edge in vertex.getEdges():
-                if edge not in seen:
-                    seen.add(edge)
-                    corridors.append(edge)
-        return corridors
-
     # t(e) = length / velocity, in seconds.
     def _travelTime(self, edge):
         return edge.getLength() / edge.getVelocity()
-
-    # Endpoint of edge that is not label.
-    def _getOtherLabel(self, edge, label):
-        firstLabel, secondLabel = edge.getLabels()
-        if firstLabel == label:
-            return secondLabel
-        return firstLabel

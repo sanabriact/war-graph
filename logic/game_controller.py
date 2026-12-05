@@ -12,7 +12,9 @@ from models.convoy.convoy import Convoy
 from models.convoy.robot_soldier import RobotSoldier
 from models.convoy.tank import Tank
 from models.convoy.truck import Truck
+from models.transport.by_foot import ByFoot
 from models.transport.helicopter import Helicopter
+from models.transport.motorcycle import Motorcycle
 from models.soldier.artilery import Artillery
 from models.soldier.infantry import Infantry
 from models.soldier.sniper import Sniper
@@ -533,9 +535,11 @@ class GameController:
 
         # Elevated bridge: resistance, and times on foot (5 km/h) and by motorcycle (three times faster)
         resistance = value
-        walkingMetresPerSecond = 5 * 1000 / 3600
-        walkingTime = length / walkingMetresPerSecond
-        times = {"feet": walkingTime, "motorcycle": walkingTime / 3}
+        transports = self._groundTransports()
+        times = {
+            "feet": length / transports["feet"].getVelocity(),
+            "motorcycle": length / transports["motorcycle"].getVelocity(),
+        }
 
         if edge is None:
             graph.insertEdge(Edge(labels=(origin, destination), resistance=resistance, times=times, length=length))
@@ -594,6 +598,7 @@ class GameController:
         self._towers = self._buildTowers()
         self._resourceManager = ResourceManager(self._settings.getBudget(), self._buildCosts())
         baseLabel = self._towerPlanner.getBaseLabel()
+        transports = self._groundTransports()
         self._deploymentManager = DeploymentManager(
             elevatedGraph=self._graph["ELEVATED"],
             towers=self._towers,
@@ -607,11 +612,22 @@ class GameController:
                 cost=self._settings.getHelicopterCost(),
                 remainingUses=self._settings.getHn(),
             ),
+            byFoot=transports["feet"],
+            motorcycle=transports["motorcycle"],
         )
         self._editMode = "finished"
         self._phase = "deploy"
         self._errorMessage = ""
         return True
+
+    # Ground transports of section 7: on foot one soldier at 5 km/h, by motorcycle one or two
+    # soldiers three times faster. Their velocities give the bridge times of the manual editor.
+    def _groundTransports(self):
+        walkingSpeed = 5 * 1000 / 3600   # metres per second
+        return {
+            "feet": ByFoot(velocity=walkingSpeed),
+            "motorcycle": Motorcycle(velocity=walkingSpeed * 3),
+        }
 
     # One Tower per chosen position; its vertex changes to "TOWER".
     def _buildTowers(self):
@@ -641,7 +657,7 @@ class GameController:
     def _freeTowerSlots(self):
         freeSlots = 0
         for tower in self._towers:
-            freeSlots += tower.getCapacity() - len(tower.getSoldiers()) - tower.getReservationQueue().size()
+            freeSlots += tower.getFreeSlots()
 
         return freeSlots - len(self._resourceManager.getInventory())
 
@@ -804,8 +820,7 @@ class GameController:
     def isTowerFull(self, towerLabel):
         for tower in self._towers:
             if tower.getVertexLabel() == towerLabel:
-                occupied = len(tower.getSoldiers()) + tower.getReservationQueue().size()
-                return occupied >= tower.getCapacity()
+                return tower.getFreeSlots() <= 0
         return False
 
     # Convoy position and remaining route for drawing, or None before the match.

@@ -13,7 +13,8 @@ from logic.trip import Trip
 # and goes back to the base. It does not use bridges. Its cost is reserved when the flight is
 # ordered and charged when it is back at the base.
 class DeploymentManager:
-    def __init__(self, elevatedGraph, towers, resourceManager, eventManager, clock, settings, baseLabel, helicopter):
+    def __init__(self, elevatedGraph, towers, resourceManager, eventManager, clock, settings, baseLabel, helicopter,
+                 byFoot, motorcycle):
         self._elevatedGraph = elevatedGraph      # Ge, the soldiers travel over all of it
         self._towers = towers                    # list of Tower
         self._resourceManager = resourceManager  # inventory of the soldiers waiting at the base
@@ -25,6 +26,8 @@ class DeploymentManager:
         self._nextTripId = 1
         self._errorMessage = ""                  # why the last order failed, "" if it did not
         self._helicopter = helicopter            # models.transport.helicopter.Helicopter (cost, remainingUses)
+        self._byFoot = byFoot                    # models.transport.by_foot.ByFoot, capacity of a trip on foot
+        self._motorcycle = motorcycle            # models.transport.motorcycle.Motorcycle, capacity of a motorcycle
 
     def getElevatedGraph(self):
         return self._elevatedGraph
@@ -86,6 +89,18 @@ class DeploymentManager:
     def setHelicopter(self, helicopter):
         self._helicopter = helicopter
 
+    def getByFoot(self):
+        return self._byFoot
+
+    def setByFoot(self, byFoot):
+        self._byFoot = byFoot
+
+    def getMotorcycle(self):
+        return self._motorcycle
+
+    def setMotorcycle(self, motorcycle):
+        self._motorcycle = motorcycle
+
     def getErrorMessage(self):
         return self._errorMessage
 
@@ -109,12 +124,15 @@ class DeploymentManager:
             self._errorMessage = "El transporte debe ser a pie, en motocicleta o en helicóptero."
             return False
 
-        if transport == "feet" and len(inventoryIndexes) != 1:
-            self._errorMessage = "El traslado a pie requiere exactamente un soldado."
+        # Capacity of each transport comes from its model: 1 on foot, 2 by motorcycle, 4 by helicopter
+        if transport == "feet" and len(inventoryIndexes) > self._byFoot.getCapacity():
+            self._errorMessage = ("A pie se traslada " + str(self._byFoot.getCapacity()) +
+                                  " soldado por operación.")
             return False
 
-        if transport == "motorcycle" and len(inventoryIndexes) > 2:
-            self._errorMessage = "Una motocicleta puede trasladar uno o dos soldados."
+        if transport == "motorcycle" and len(inventoryIndexes) > self._motorcycle.getCapacity():
+            self._errorMessage = ("Una motocicleta puede trasladar hasta " +
+                                  str(self._motorcycle.getCapacity()) + " soldados.")
             return False
 
         if transport == "helicopter" and len(inventoryIndexes) > self._helicopter.getCapacity():
@@ -143,7 +161,7 @@ class DeploymentManager:
         if transport == "helicopter":
             return self._orderFlight(selectedIndexes, selectedSoldiers, tower)
 
-        if self._freeSlots(tower) < len(selectedSoldiers):
+        if tower.getFreeSlots() < len(selectedSoldiers):
             self._errorMessage = "La torre no tiene cupo suficiente para esos soldados."
             return False
 
@@ -190,7 +208,7 @@ class DeploymentManager:
             self._errorMessage = "El helicóptero ya no tiene vuelos disponibles."
             return False
 
-        if self._freeSlots(tower) <= 0:
+        if tower.getFreeSlots() <= 0:
             self._errorMessage = "La torre no tiene cupo para más soldados."
             return False
 
@@ -236,7 +254,7 @@ class DeploymentManager:
         current = tower
 
         while current is not None and pending:
-            take = min(self._freeSlots(current), len(pending))
+            take = min(current.getFreeSlots(), len(pending))
             if take > 0:
                 stops.append([current.getVertexLabel(), pending[:take]])
                 pending = pending[take:]
@@ -248,7 +266,7 @@ class DeploymentManager:
             nearestDistance = 0
             for candidate in self._towers:
                 label = candidate.getVertexLabel()
-                if label not in visited and self._freeSlots(candidate) > 0:
+                if label not in visited and candidate.getFreeSlots() > 0:
                     distance = dist(origin, vertexes[label].getCoordinates())
                     closer = nearest is None or distance < nearestDistance
                     tie = nearest is not None and distance == nearestDistance and label < nearest.getVertexLabel()
@@ -375,10 +393,7 @@ class DeploymentManager:
         nextEdge = None
         edgeDuration = None
         for edge in currentVertex.getEdges():
-            labels = edge.getLabels()
-            connectsNextVertex = labels == (currentLabel, nextLabel)
-            connectsNextVertex = connectsNextVertex or labels == (nextLabel, currentLabel)
-            if edge.getAvailable() and connectsNextVertex:
+            if edge.getAvailable() and edge.getOtherLabel(currentLabel) == nextLabel:
                 candidateDuration = edge.getTimes()[trip.getTransport()]
                 if nextEdge is None or candidateDuration < edgeDuration:
                     nextEdge = edge
@@ -483,10 +498,6 @@ class DeploymentManager:
             if tower.getVertexLabel() == label:
                 return tower
         return None
-
-    def _freeSlots(self, tower):
-        return (tower.getCapacity() - len(tower.getSoldiers()) -
-                tower.getReservationQueue().size())
 
     # Position of every soldier that has not arrived yet, interpolated on its edge or flight leg
     # at renderTime, plus the helicopter itself (kind "helicopter") while it flies.

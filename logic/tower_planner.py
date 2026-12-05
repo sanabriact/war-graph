@@ -117,7 +117,8 @@ class TowerPlanner:
         self._supplyTree = self._elevatedGraph.prim(self._baseLabel, weightKey="feet")
         self._treeTimes = self._computeTreeTimes()
 
-        corridors = self._collectCorridors()
+        # Every corridor of Gm once
+        corridors = self._mazeGraph.getEdges()
         self._totalLength = 0.0
         for corridor in corridors:
             self._totalLength += corridor.getLength()
@@ -150,17 +151,6 @@ class TowerPlanner:
                     treeTimes[neighbourLabel] = treeTimes[label] + weight
                     pending.append(neighbourLabel)
         return treeTimes
-
-    # Every corridor of GM once (each edge is shared by its two endpoints).
-    def _collectCorridors(self):
-        corridors = []
-        seen = set()
-        for vertex in self._mazeGraph.getVertexes().values():
-            for edge in vertex.getEdges():
-                if edge not in seen:
-                    seen.add(edge)
-                    corridors.append(edge)
-        return corridors
 
     # Candidates are the vertexes of TE except the base (positions outside TE cannot be chosen).
     # A corridor is watched when the horizontal distance to its midpoint does not exceed RV.

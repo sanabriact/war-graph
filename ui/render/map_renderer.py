@@ -195,29 +195,23 @@ class MapRenderer:
                                 dotY = round(positions[towerLabel][1] + math.sin(angle) * radius)
                                 screen.circle((98, 194, 161), (dotX, dotY), 2)
 
-        drawn = set()
-        pending = list(nodes.values())
-        while pending:
-            node = pending.pop()
-            for edge in node.getEdges():
-                if edge not in drawn:
-                    a, b = edge.getLabels()
-                    self._drawEdge(
-                        screen,
-                        positions[a],
-                        positions[b],
-                        layer,
-                        edge in highlighted,
-                        edge.getAvailable(),
-                    )
-                    drawn.add(edge)
+        for edge in graph.getEdges():
+            a, b = edge.getLabels()
+            self._drawEdge(
+                screen,
+                positions[a],
+                positions[b],
+                layer,
+                edge in highlighted,
+                edge.getAvailable(),
+            )
 
         for label, node in nodes.items():
             self._drawVertex(screen, positions[label], label, node.getType(), layer)
             if layer == "ELEVATED" and node.getType() == "TOWER":
                 for tower in towers:
                     if tower.getVertexLabel() == label:
-                        occupied = len(tower.getSoldiers()) + tower.getReservationQueue().size()
+                        occupied = tower.getOccupiedSlots()
                         occupancy = str(occupied) + "/" + str(tower.getCapacity())
                         occupancyColor = (252, 244, 220)
                         if occupied >= tower.getCapacity():

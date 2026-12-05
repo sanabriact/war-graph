@@ -52,7 +52,7 @@ class Graph:
         visited.add(label)
         for edge in self._vertexes[label].getEdges():
             if edge.getAvailable():
-                otherLabel = self._getOtherLabel(edge, label)
+                otherLabel = edge.getOtherLabel(label)
                 if otherLabel not in visited:
                     if self._hasCycleFrom(otherLabel, edge, visited):
                         return True
@@ -76,7 +76,7 @@ class Graph:
             currentLabel = pending.dequeue()
             for edge in self._vertexes[currentLabel].getEdges():
                 if edge.getAvailable():
-                    nextLabel = self._getOtherLabel(edge, currentLabel)
+                    nextLabel = edge.getOtherLabel(currentLabel)
                     if nextLabel not in visited:
                         visited.add(nextLabel)
                         pending.queue(nextLabel)
@@ -135,7 +135,7 @@ class Graph:
 
                 for edge in self._vertexes[currentLabel].getEdges():
                     if edge.getAvailable():
-                        nextLabel = self._getOtherLabel(edge, currentLabel)
+                        nextLabel = edge.getOtherLabel(currentLabel)
                         if nextLabel not in visited:
                             edgeWeight = self._getEdgeWeight(edge, weightKey)
                             if edgeWeight < 0:
@@ -165,17 +165,21 @@ class Graph:
     def _pushFrontier(self, label, visited, frontier, weightKey):
         for edge in self._vertexes[label].getEdges():
             if edge.getAvailable():
-                nextLabel = self._getOtherLabel(edge, label)
+                nextLabel = edge.getOtherLabel(label)
                 if nextLabel not in visited:
                     weight = self._getEdgeWeight(edge, weightKey)
                     frontier.queue((nextLabel, edge), priority=(weight, nextLabel, label))
 
-    # Endpoint of the edge that is not label (label itself for a self-loop).
-    def _getOtherLabel(self, edge, label):
-        firstLabel, secondLabel = edge.getLabels()
-        if firstLabel == label:
-            return secondLabel
-        return firstLabel
+    # Every edge of the graph once: each edge is shared by its two endpoints.
+    def getEdges(self):
+        edges = []
+        seen = set()
+        for vertex in self._vertexes.values():
+            for edge in vertex.getEdges():
+                if edge not in seen:
+                    seen.add(edge)
+                    edges.append(edge)
+        return edges
 
     # Weight of the edge: "length", "resistance", "danger", "convoyWeight" (w(e) of a maze corridor)
     # or a transport of times ("feet", "motorcycle").

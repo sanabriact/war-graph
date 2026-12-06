@@ -12,6 +12,7 @@ class PanelRenderer:
         self._kindNames = {"infantry": "Infantería", "sniper": "Francotirador", "artillery": "Artillero"}
         self._icons = {}              # kind -> large sprite ; "coin" -> coin of the budget
         self._smallIcons = {}         # kind -> small sprite (shop and inventory) ; "coin" -> coin of the prices
+        self._tinyIcons = {}          # kind -> soldier standing on a tower of the map ; "reserved" -> silhouette of a reserved place
         self._buildIcons()
 
     def getTitleFont(self):
@@ -49,6 +50,12 @@ class PanelRenderer:
 
     def setSmallIcons(self, smallIcons):
         self._smallIcons = smallIcons
+
+    def getTinyIcons(self):
+        return self._tinyIcons
+
+    def setTinyIcons(self, tinyIcons):
+        self._tinyIcons = tinyIcons
 
     # Panel of the map editor. editMode: "select", "MAZE", "ELEVATED" or "finished".
     def drawEditor(self, screen, panel, editMode, errorMessage):
@@ -268,7 +275,8 @@ class PanelRenderer:
     # Draw tower status and each soldier's effective range during the match.
     # convoyDecision: why the convoy chose its last corridor (the UI must explain route changes).
     # convoyFormation: live machines of each kind and resistance of the convoy (ConvoyManager.getFormation).
-    def drawMatch(self, screen, panel, elapsedTime, towers, errorMessage, convoyFormation=None, convoyDecision=""):
+    def drawMatch(self, screen, panel, elapsedTime, towers, errorMessage, convoyFormation=None, convoyDecision="",
+                  lastAttack=""):
         screen.fill((30, 28, 42), panel)
         x = panel.left + 16
         screen.blit(self._titleFont.render("Partida", True, (248, 237, 208)), (x, 20))
@@ -285,6 +293,9 @@ class PanelRenderer:
             y = self._drawConvoyCard(screen, pygame.Rect(x, 100, panel.width - 32, 112), convoyFormation) + 10
         if convoyDecision:
             y = self._drawText(screen, panel, convoyDecision, y, (255, 179, 104), self._smallFont) + 12
+        # Last attack of the towers (section 13: the UI explains what happened)
+        if lastAttack:
+            y = self._drawText(screen, panel, "Último ataque: " + lastAttack, y, (246, 222, 140), self._smallFont) + 12
         for tower in towers:
             soldiers = tower.getSoldiers()
             cardHeight = 38 + len(soldiers) * 22
@@ -399,6 +410,24 @@ class PanelRenderer:
         for kind, rows in sprites.items():
             self._icons[kind] = self._fromPixels(rows, palette, 3)        # 36 x 42
             self._smallIcons[kind] = self._fromPixels(rows, palette, 2)   # 24 x 28
+            self._tinyIcons[kind] = self._fromPixels(rows, palette, 1)    # 12 x 14, three fit on a tower
+
+        # A reserved place of a tower: the shape of a soldier as a pale translucent ghost, visible
+        # over the dark trees and over the light ground
+        silhouettePalette = {}
+        for character in palette:
+            silhouettePalette[character] = (236, 232, 220)
+        self._tinyIcons["reserved"] = self._fromPixels(self._infantryPixels(), silhouettePalette, 1)
+        self._tinyIcons["reserved"].set_alpha(140)
+
+        # Watchtower of the map (40 x 42) and its small version for the panel (20 x 21)
+        towerPalette = {
+            "K": (34, 30, 30), "S": (178, 170, 152), "s": (140, 132, 118), "d": (100, 94, 86),
+            "W": (128, 90, 52), "w": (88, 62, 38), "R": (204, 62, 50), "r": (142, 42, 36),
+            "Y": (246, 198, 98), "D": (52, 40, 32), "L": (255, 214, 120),
+        }
+        self._icons["tower"] = self._fromPixels(self._towerPixels(), towerPalette, 2)
+        self._smallIcons["tower"] = self._fromPixels(self._towerPixels(), towerPalette, 1)
 
         self._icons["coin"] = self._makeCoin(22)
         self._smallIcons["coin"] = self._makeCoin(12)
@@ -554,4 +583,31 @@ class PanelRenderer:
             ".KWKWKWKWK..",
             ".KWWWKWWWK..",
             "..KKK.KKK...",
+        ]
+
+    # Stone watchtower of the resistance: battlements on top (the soldiers stand behind them),
+    # a wooden walkway, a red banner with a gold emblem, two window slits and the door.
+    def _towerPixels(self):
+        return [
+            ".SSS..SSS..SSS..SSS.",
+            ".SsS..SsS..SsS..SsS.",
+            "SSSSSSSSSSSSSSSSSSSS",
+            "sSsSSsSSsSSsSSsSSsSs",
+            "dddddddddddddddddddd",
+            "wWwWwWwWwWwWwWwWwWwW",
+            ".wwwwwwwwwwwwwwwwww.",
+            "..KsSSSsSSSSsSSSsK..",
+            "..KSSsSSRRRRSSsSSK..",
+            "..KSLSSSRYYRSSSLSK..",
+            "..KsLSSSRYYRSSSLsK..",
+            "..KSSsSSRRRRSsSSSK..",
+            "..KSSSSSrRRrSSSSSK..",
+            "..KsSSSSSrrSSSSSsK..",
+            "..KSSsSSSSSSSSsSSK..",
+            "..KSSSSSdKKdSSSSSK..",
+            "..KsSSSdDDDDdSSSsK..",
+            "..KSSsSdDDDDdSsSSK..",
+            ".KKSSSSdDDDDdSSSSKK.",
+            "KddddddddddddddddddK",
+            "KKKKKKKKKKKKKKKKKKKK",
         ]

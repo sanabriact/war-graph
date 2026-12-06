@@ -50,30 +50,49 @@ class Convoy:
 
     def setRoute(self, route):
         self._route = route
-        
+
+    # Number of machines that still have resistance.
     def getAliveCount(self):
-            count = 0
-            for machine in self._machines:
-                if machine.getResistance() > 0:
-                    count += 1
-            return count
+        count = 0
+        for machine in self._machines:
+            if machine.getResistance() > 0:
+                count += 1
+        return count
 
-    # All live machines share one position, so an in-range artillery shot reaches all of them.
-    def receiveAttack(self, soldier):
-        damage = soldier.getDamage()
-        if soldier.getKind() == "artillery":
-            reward = 0
-            for machine in self._machines:
-                reward += machine.takeDamage(damage)
-            return reward
-
+    # Target of an infantry or sniper shot (section 5): the live machine with the lowest current
+    # resistance, ties by id. None when every machine is destroyed.
+    def chooseTarget(self):
         target = None
         for machine in self._machines:
             if machine.getResistance() > 0:
-                if target is None or (machine.getResistance(), machine.getMachineId()) < (
-                        target.getResistance(), target.getMachineId()):
+                if target is None:
                     target = machine
+                elif machine.getResistance() < target.getResistance():
+                    target = machine
+                elif (machine.getResistance() == target.getResistance()
+                        and machine.getMachineId() < target.getMachineId()):
+                    target = machine
+        return target
 
-        if target is None:
-            return 0
-        return target.takeDamage(damage)
+    # Machines that an attack of soldier reaches: every live machine for an artillery soldier
+    # (they all share one position), otherwise the target of chooseTarget. [] when none is alive.
+    def getTargets(self, soldier):
+        targets = []
+        if soldier.getKind() == "artillery":
+            for machine in self._machines:
+                if machine.getResistance() > 0:
+                    targets.append(machine)
+            return targets
+
+        target = self.chooseTarget()
+        if target is not None:
+            targets.append(target)
+        return targets
+
+    # Apply the attack of soldier to its targets. Return the reward of the machines it destroyed.
+    def receiveAttack(self, soldier):
+        damage = soldier.getDamage()
+        reward = 0
+        for machine in self.getTargets(soldier):
+            reward += machine.takeDamage(damage)
+        return reward

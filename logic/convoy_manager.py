@@ -23,7 +23,10 @@ class ConvoyManager:
         self._exitReached = False                # True when a live machine reaches the exit
         self._exitTime = None                    # logical time when it reached the exit
         self._lastDecision = ""                  # why the convoy chose its last corridor, shown by the UI
-        self._nextAttackTimes = {}              # earliest next shot per soldier, in logical seconds
+        self._nextAttackTimes = {}               # soldier -> earliest logical time of its next attack
+        self._shots = []                         # attacks of the last shotMemory seconds, for the UI animations
+        self._shotMemory = 2.0                   # seconds an attack is kept in shots
+        self._lastAttack = ""                    # what the last combat update did, shown by the UI
 
     def getMazeGraph(self):
         return self._mazeGraph
@@ -84,6 +87,30 @@ class ConvoyManager:
 
     def setLastDecision(self, lastDecision):
         self._lastDecision = lastDecision
+
+    def getNextAttackTimes(self):
+        return self._nextAttackTimes
+
+    def setNextAttackTimes(self, nextAttackTimes):
+        self._nextAttackTimes = nextAttackTimes
+
+    def getShots(self):
+        return self._shots
+
+    def setShots(self, shots):
+        self._shots = shots
+
+    def getShotMemory(self):
+        return self._shotMemory
+
+    def setShotMemory(self, shotMemory):
+        self._shotMemory = shotMemory
+
+    def getLastAttack(self):
+        return self._lastAttack
+
+    def setLastAttack(self, lastAttack):
+        self._lastAttack = lastAttack
 
     # First decision of the match: the convoy is at the entry of the maze.
     def start(self, startTime):
@@ -171,30 +198,126 @@ class ConvoyManager:
     # have no Ref, so they do not count. An artillery soldier counts once, as the statement says.
     def _damageRate(self, point):
         rate = 0
-        for soldier in self._soldiersInRange(point):
+        for tower, slot, soldier in self._soldiersInRange(point):
             rate += soldier.getDamage() * soldier.getFrequency()
         return rate
 
+    # (tower, slot, soldier) of every soldier in a tower whose effective range Ref reaches point.
+    # slot is the position of the soldier in its tower, so the UI knows which one fired.
     def _soldiersInRange(self, point):
         elevatedVertexes = self._elevatedGraph.getVertexes()
+        inRange = []
 
         for tower in self._towers:
             towerCoordinates = elevatedVertexes[tower.getVertexLabel()].getCoordinates()
             distance = dist(towerCoordinates, point)
-            for soldier in tower.getSoldiers():
-                effectiveRange = soldier.getEffectiveRange()
+            soldiers = tower.getSoldiers()
+            for slot in range(len(soldiers)):
+                effectiveRange = soldiers[slot].getEffectiveRange()
                 if effectiveRange is not None and distance <= effectiveRange:
-                    yield soldier
+                    inRange.append((tower, slot, soldiers[slot]))
 
-    # A soldier is ready on its first combat update. Missing a target does not spend a shot.
+        return inRange
+
+    # Combat update at eventTime (section 5). Every soldier in a tower whose Ref reaches the convoy
+    # attacks when its time between attacks (1 / frequency) has passed. A soldier is ready on the
+    # first combat update after reaching its tower, and being out of range does not spend an attack.
+    # Every attack is kept in shots for the UI. Return the reward of the machines destroyed.
     def resolveAttacks(self, eventTime):
         position = self.getConvoyPosition(eventTime)
         reward = 0
-        for soldier in self._soldiersInRange(position):
+        tickText = ""
+        tickDestroyed = False
+
+        for tower, slot, soldier in self._soldiersInRange(position):
+            targets = []
             if eventTime >= self._nextAttackTimes.get(soldier, 0):
-                reward += self._convoy.receiveAttack(soldier)
+                targets = self._convoy.getTargets(soldier)
+
+            if targets:
+                shotReward = self._convoy.receiveAttack(soldier)
+                reward += shotReward
                 self._nextAttackTimes[soldier] = round(eventTime + 1 / soldier.getFrequency(), 10)
+
+                shot = self._recordShot(eventTime, tower, slot, soldier, position, targets, shotReward)
+
+                # The panel shows the last attack of the tick, preferring one that destroyed a machine
+                if shot["destroyed"] or not tickDestroyed:
+                    tickText = self._describeShot(shot, targets)
+                if shot["destroyed"]:
+                    tickDestroyed = True
+
+        if tickText:
+            self._lastAttack = tickText
+        self._forgetOldShots(eventTime)
         return reward
+
+    # Keep one attack for the UI: simple data only (labels, kinds and map coordinates).
+    def _recordShot(self, eventTime, tower, slot, soldier, position, targets, shotReward):
+        origin = self._elevatedGraph.getVertexes()[tower.getVertexLabel()].getCoordinates()
+
+        # Targets were alive before the attack: the ones at 0 now were destroyed by it
+        destroyed = []
+        for machine in targets:
+            if machine.getResistance() <= 0:
+                destroyed.append(machine.getKind())
+
+        shot = {
+            "time": eventTime,
+            "towerLabel": tower.getVertexLabel(),
+            "slot": slot,
+            "kind": soldier.getKind(),
+            "origin": [origin[0], origin[1]],
+            "target": [position[0], position[1]],
+            "damage": soldier.getDamage(),
+            "hits": len(targets),
+            "destroyed": destroyed,
+            "reward": shotReward,
+        }
+        self._shots.append(shot)
+        return shot
+
+    # Text for the panel (section 13): who attacked, which machines it reached and what it destroyed.
+    def _describeShot(self, shot, targets):
+        soldierNames = {"infantry": "Infantería", "sniper": "Francotirador", "artillery": "Artillero"}
+        machineNames = {"tank": "Tanque", "truck": "Camión", "robot": "Robot"}
+        damageText = "-" + format(shot["damage"], "g") + " HP"
+
+        text = shot["towerLabel"] + ": " + soldierNames[shot["kind"]]
+        if shot["kind"] == "artillery" and shot["hits"] == 1:
+            text += " alcanza 1 máquina (" + damageText + ")."
+        elif shot["kind"] == "artillery":
+            text += " alcanza " + str(shot["hits"]) + " máquinas (" + damageText + " c/u)."
+        else:
+            target = targets[0]
+            text += (" dispara a " + machineNames[target.getKind()] + " #" + str(target.getMachineId()) +
+                     " (" + damageText + ").")
+
+        destroyedCount = len(shot["destroyed"])
+        if destroyedCount == 1:
+            text += " Destruye " + machineNames[shot["destroyed"][0]] + ": +" + str(shot["reward"]) + "."
+        elif destroyedCount > 1:
+            text += " Destruye " + str(destroyedCount) + " máquinas: +" + str(shot["reward"]) + "."
+        return text
+
+    # Drop the attacks that are older than shotMemory seconds: their animations are over.
+    def _forgetOldShots(self, currentTime):
+        recentShots = []
+        for shot in self._shots:
+            if currentTime - shot["time"] <= self._shotMemory:
+                recentShots.append(shot)
+        self._shots = recentShots
+
+    # Attacks for drawing at renderTime: a copy of each recent shot with its age in seconds.
+    def getRecentShots(self, renderTime):
+        recentShots = []
+        for shot in self._shots:
+            age = renderTime - shot["time"]
+            if 0 <= age <= self._shotMemory:
+                entry = dict(shot)
+                entry["age"] = age
+                recentShots.append(entry)
+        return recentShots
 
     # Edge to the neighbour n with the lowest w(current, n) + cost(n -> exit); ties by label.
     # Navigation rule: the previous vertex is chosen only when no other neighbour reaches the exit.

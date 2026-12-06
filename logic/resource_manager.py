@@ -69,3 +69,9 @@ class ResourceManager:
     # The operation finished: the money reserved for it is spent.
     def chargeReserved(self, amount):
         self._reservedMoney -= amount
+
+    # Reward of a destroyed machine (section 10): Machine.takeDamage gives it only once,
+    # and it is added to the available money.
+    def addReward(self, amount):
+        if amount > 0:
+            self._availableMoney += amount

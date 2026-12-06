@@ -236,12 +236,13 @@ class GameController:
         if self._phase != "finished":
             self._clock.setAccumulator(accumulator)
 
+    # Events of the match: combat updates (attacks and rewards), the 300 s limit and the convoy movement.
     def _handleMatchEvent(self, event):
         eventTime = event.getTime()
         if event.getEventType() == "combatUpdate":
             reward = self._convoyManager.resolveAttacks(eventTime)
-            if reward:
-                self._resourceManager.setAvailableMoney(self._resourceManager.getAvailableMoney() + reward)
+            if reward > 0:
+                self._resourceManager.addReward(reward)
             if self._convoy.getAliveCount() == 0:
                 self._finishMatch("elimination", eventTime)
         elif event.getEventType() == "matchTimeLimit":
@@ -924,6 +925,23 @@ class GameController:
         if self._convoyManager is None:
             return ""
         return self._convoyManager.getLastDecision()
+
+    # What the last combat update did, for the panel, or "" before the first attack.
+    def getLastAttack(self):
+        if self._convoyManager is None:
+            return ""
+        return self._convoyManager.getLastAttack()
+
+    # Attacks of the last seconds with their age, for the animations, or [] before the match.
+    # extraRealTime: real seconds the UI keeps showing the map after the end of the match; the
+    # clock is stopped then, so they are added here to let the last animations finish.
+    def getRecentShots(self, extraRealTime=0):
+        if self._convoyManager is None:
+            return []
+
+        renderTime = (self._clock.getCurrentTime() + self._clock.getAccumulator() +
+                      extraRealTime * self._clock.getScale())
+        return self._convoyManager.getRecentShots(renderTime)
 
     def getTravellers(self):
         if self._deploymentManager is None:

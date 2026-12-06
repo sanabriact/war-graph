@@ -45,6 +45,8 @@ class Game:
         self._dragStart = None
         self._lastNodeClick = None
         self._movePreview = None                 # (vertex, map coordinates) until the second click is released
+        self._resultDelay = 0                    # real seconds the map has been shown since the match ended
+        self._resultPause = 1.5                  # real seconds before the result screen, so the last attacks are seen
         self._edgeEndpoints = None
         dialog = self._edgeDialogRect()
         self._edgeInputs = [
@@ -217,6 +219,18 @@ class Game:
     def setEdgeInputs(self, edgeInputs):
         self._edgeInputs = edgeInputs
 
+    def getResultDelay(self):
+        return self._resultDelay
+
+    def setResultDelay(self, resultDelay):
+        self._resultDelay = resultDelay
+
+    def getResultPause(self):
+        return self._resultPause
+
+    def setResultPause(self, resultPause):
+        self._resultPause = resultPause
+
     def getFileSelector(self):
         return self._fileSelector
 
@@ -314,9 +328,12 @@ class Game:
                         self._currentScreen = self._loadingErrorScreen
                     else:
                         self._currentScreen = "game"
-                # The match ended during this update: show its result
+                # The match ended: the map stays resultPause seconds so the last attacks finish, then the result
                 if self._currentScreen == "game" and self._orchestrator.getPhase() == "finished":
-                    self._currentScreen = "result"
+                    self._resultDelay += realDelta
+                    if self._resultDelay >= self._resultPause:
+                        self._resultDelay = 0
+                        self._currentScreen = "result"
                 self._draw()
                 await asyncio.sleep(0)
         finally:
@@ -738,10 +755,27 @@ class Game:
                                          renderer.drawGraph,
                                          self._pixelTraductor,
                                          scale=scale,
-                                         selectedTower=self._selectedTower,
-                                         towers=self._orchestrator.getTowers(),
                                          movePreview=self._movePreview,
                                      ))
+
+        # Layers: route of the convoy, towers with their soldiers, travellers, convoy and the attacks on top
+        convoyPosition = self._orchestrator.getConvoyPosition()
+        shots = self._orchestrator.getRecentShots(extraRealTime=self._resultDelay)
+        if convoyPosition is not None:
+            renderer.drawConvoyRoute(self._pixelTraductor, self._orchestrator.getConvoyRouteCoordinates(), scale)
+
+        renderer.drawTowers(
+            self._pixelTraductor,
+            self._orchestrator.getTowers(),
+            self._orchestrator.getGraph()["ELEVATED"],
+            scale,
+            towerSprite=self._panelRenderer.getIcons()["tower"],
+            tinyIcons=self._panelRenderer.getTinyIcons(),
+            convoyCoordinates=convoyPosition,
+            shots=shots,
+            selectedTower=self._selectedTower,
+        )
+
         travellers = self._orchestrator.getTravellers()
         self._mapRenderer.drawTravellers(
             self._pixelTraductor,
@@ -749,16 +783,23 @@ class Game:
             scale,
             self._panelRenderer.getSmallIcons(),
         )
-        # Convoy moving along its corridor, over the route it chose at the last intersection
-        convoyPosition = self._orchestrator.getConvoyPosition()
+
+        # Convoy moving along its corridor, then the attacks it receives
         if convoyPosition is not None:
-            renderer.drawConvoyRoute(self._pixelTraductor, self._orchestrator.getConvoyRouteCoordinates(), scale)
             renderer.drawConvoy(
                 self._pixelTraductor,
                 convoyPosition,
                 scale,
                 formation=self._orchestrator.getConvoyFormation(),
                 icons=self._panelRenderer.getSmallIcons(),
+            )
+            renderer.drawShots(
+                self._pixelTraductor,
+                shots,
+                scale,
+                towerSprite=self._panelRenderer.getIcons()["tower"],
+                tinyIcons=self._panelRenderer.getTinyIcons(),
+                coin=self._panelRenderer.getSmallIcons()["coin"],
             )
         if self._movePreview is None and self._dragStart is not None and self._dragStart[1] is not None:
             graph = self._orchestrator.getGraph()[self._orchestrator.getEditMode()]
@@ -786,6 +827,7 @@ class Game:
                 errorMessage,
                 convoyFormation=self._orchestrator.getConvoyFormation(),
                 convoyDecision=self._orchestrator.getConvoyDecision(),
+                lastAttack=self._orchestrator.getLastAttack(),
             )
         else:
             self._panelRenderer.drawPlanning(self._pixelTraductor, area, self._orchestrator.getTowerPlanner())

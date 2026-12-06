@@ -1,5 +1,6 @@
 import json
 from math import isfinite
+from sys import float_info
 
 from structures.edge import Edge
 from structures.graph import Graph
@@ -168,13 +169,14 @@ class Persistence:
         ids = set()
         labels = set()
         typeCount = {}   # vertex type -> how many vertexes have it
-        for vertex in vertexes:
+        for position, vertex in enumerate(vertexes, start=1):
             if not isinstance(vertex, dict):
                 return graphType + ": cada vértice debe ser un objeto."
 
             vertexId = vertex.get("id")
-            if not Persistence._isNumber(vertexId) or vertexId < 0:
-                return graphType + ": el \"id\" de cada vértice debe ser un número mayor o igual a 0."
+            if (not Persistence._isNumber(vertexId) or vertexId < 0
+                    or (isinstance(vertexId, float) and not isfinite(vertexId))):
+                return f'{graphType}: el "id" del vértice {position} debe ser un número finito mayor o igual a 0.'
             if vertexId in ids:
                 return graphType + ": el id " + str(vertexId) + " está repetido."
             ids.add(vertexId)
@@ -188,10 +190,11 @@ class Persistence:
 
             coordinates = vertex.get("coordinates")
             if not isinstance(coordinates, list) or len(coordinates) != 2:
-                return graphType + ": las coordenadas de \"" + label + "\" deben ser dos números mayores que 0."
-            for value in coordinates:
-                if not Persistence._isNumber(value) or not value > 0:
-                    return graphType + ": las coordenadas de \"" + label + "\" deben ser dos números mayores que 0."
+                return f'{graphType}: las coordenadas de "{label}" deben ser dos números finitos mayores que 0.'
+            for axis, value in zip(("x", "y"), coordinates):
+                # Geometry uses floats, even when the JSON supplies integer coordinates.
+                if not Persistence._isNumber(value) or not 0 < value <= float_info.max:
+                    return f'{graphType}: la coordenada {axis} de "{label}" debe ser un número finito mayor que 0.'
 
             vertexType = vertex.get("type")
             if not isinstance(vertexType, str):

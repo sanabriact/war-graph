@@ -23,6 +23,7 @@ class ConvoyManager:
         self._exitReached = False                # True when a live machine reaches the exit
         self._exitTime = None                    # logical time when it reached the exit
         self._lastDecision = ""                  # why the convoy chose its last corridor, shown by the UI
+        self._nextAttackTimes = {}              # earliest next shot per soldier, in logical seconds
 
     def getMazeGraph(self):
         return self._mazeGraph
@@ -119,13 +120,8 @@ class ConvoyManager:
 
     # The match is lost when at least one live machine reaches the exit (section 11).
     def _onExitReached(self, eventTime):
-        aliveMachines = 0
-        for machine in self._convoy.getMachines():
-            if machine.getResistance() > 0:
-                aliveMachines += 1
-
         self._convoy.setRoute([self._exitLabel])
-        if aliveMachines > 0:
+        if self._convoy.getAliveCount() > 0:
             self._exitReached = True
             self._exitTime = eventTime
             self._lastDecision = "El convoy llegó a la salida " + self._exitLabel + "."
@@ -175,6 +171,11 @@ class ConvoyManager:
     # have no Ref, so they do not count. An artillery soldier counts once, as the statement says.
     def _damageRate(self, point):
         rate = 0
+        for soldier in self._soldiersInRange(point):
+            rate += soldier.getDamage() * soldier.getFrequency()
+        return rate
+
+    def _soldiersInRange(self, point):
         elevatedVertexes = self._elevatedGraph.getVertexes()
 
         for tower in self._towers:
@@ -183,9 +184,17 @@ class ConvoyManager:
             for soldier in tower.getSoldiers():
                 effectiveRange = soldier.getEffectiveRange()
                 if effectiveRange is not None and distance <= effectiveRange:
-                    rate += soldier.getDamage() * soldier.getFrequency()
+                    yield soldier
 
-        return rate
+    # A soldier is ready on its first combat update. Missing a target does not spend a shot.
+    def resolveAttacks(self, eventTime):
+        position = self.getConvoyPosition(eventTime)
+        reward = 0
+        for soldier in self._soldiersInRange(position):
+            if eventTime >= self._nextAttackTimes.get(soldier, 0):
+                reward += self._convoy.receiveAttack(soldier)
+                self._nextAttackTimes[soldier] = round(eventTime + 1 / soldier.getFrequency(), 10)
+        return reward
 
     # Edge to the neighbour n with the lowest w(current, n) + cost(n -> exit); ties by label.
     # Navigation rule: the previous vertex is chosen only when no other neighbour reaches the exit.
@@ -262,10 +271,10 @@ class ConvoyManager:
         self._convoy.setCorridorStartTime(startTime)
         self._convoy.setCorridorDuration(duration)
 
-        # Priority 2: attacks at the same time (case 2) are resolved before the arrival (section 11)
+        # Resolve arrivals after troop movements and combat updates at the same logical instant.
         self._eventManager.schedule(
-            time=startTime + duration,
-            priority=2,
+            time=round(startTime + duration, 10),
+            priority=3,
             eventType="convoyEdgeEnd",
             data=edge,
         )

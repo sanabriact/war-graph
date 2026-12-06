@@ -629,36 +629,35 @@ class Game:
                 color = (246, 198, 98)
             self._pixelTraductor.circle(color, (centerX + (index - 1) * 22, centerY + 18), 6)
 
-    # Result of the match. For now the only result is "defeat": a live machine reached the exit.
+    # The controller has frozen the clock and the convoy at the event that ended the match.
     def _drawResult(self):
-        self._pixelTraductor.fill((38, 18, 20))
         centerX = self._dimensions[0] // 2
-
-        if self._orchestrator.getMatchResult() == "defeat":
+        result = self._orchestrator.getMatchResult()
+        if result == "defeat":
+            self._pixelTraductor.fill((38, 18, 20))
             title = self._titleFont.render("DERROTA", True, (235, 82, 72))
-            self._pixelTraductor.blit(title, title.get_rect(center=(centerX, 200)))
-
             convoyManager = self._orchestrator.getConvoyManager()
             reason = "Una máquina del convoy llegó a la salida " + convoyManager.getExitLabel() + "."
+        else:
+            self._pixelTraductor.fill((22, 38, 30))
+            title = self._titleFont.render("VICTORIA", True, (142, 220, 160))
+            if result == "elimination":
+                reason = "Por eliminación: todas las máquinas del convoy fueron destruidas."
+            else:
+                reason = "Por resistencia: ninguna máquina llegó a la salida en 300 segundos."
 
-            # Machines that were still alive when the convoy reached the exit
-            machines = convoyManager.getConvoy().getMachines()
-            aliveMachines = 0
-            for machine in machines:
-                if machine.getResistance() > 0:
-                    aliveMachines += 1
-
-            elapsedTime = self._orchestrator.getElapsedMatchTime()
-            timeText = str(int(elapsedTime // 60)).zfill(2) + ":" + str(int(elapsedTime % 60)).zfill(2)
-
-            lines = [
-                reason,
-                "Tiempo de partida: " + timeText,
-                "Máquinas vivas: " + str(aliveMachines) + " de " + str(len(machines)),
-            ]
-            for index in range(len(lines)):
-                text = self._messageFont.render(lines[index], True, (240, 220, 210))
-                self._pixelTraductor.blit(text, text.get_rect(center=(centerX, 280 + index * 40)))
+        self._pixelTraductor.blit(title, title.get_rect(center=(centerX, 200)))
+        convoy = self._orchestrator.getConvoy()
+        elapsedTime = self._orchestrator.getElapsedMatchTime()
+        timeText = str(int(elapsedTime // 60)).zfill(2) + ":" + str(int(elapsedTime % 60)).zfill(2)
+        lines = [
+            reason,
+            "Tiempo de partida: " + timeText,
+            "Máquinas vivas: " + str(convoy.getAliveCount()) + " de " + str(len(convoy.getMachines())),
+        ]
+        for index in range(len(lines)):
+            text = self._messageFont.render(lines[index], True, (240, 230, 216))
+            self._pixelTraductor.blit(text, text.get_rect(center=(centerX, 280 + index * 40)))
 
     def _drawEdgeDialog(self):
         dialog = self._edgeDialogRect()

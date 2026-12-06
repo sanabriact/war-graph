@@ -50,3 +50,30 @@ class Convoy:
 
     def setRoute(self, route):
         self._route = route
+        
+    def getAliveCount(self):
+            count = 0
+            for machine in self._machines:
+                if machine.getResistance() > 0:
+                    count += 1
+            return count
+
+    # All live machines share one position, so an in-range artillery shot reaches all of them.
+    def receiveAttack(self, soldier):
+        damage = soldier.getDamage()
+        if soldier.getKind() == "artillery":
+            reward = 0
+            for machine in self._machines:
+                reward += machine.takeDamage(damage)
+            return reward
+
+        target = None
+        for machine in self._machines:
+            if machine.getResistance() > 0:
+                if target is None or (machine.getResistance(), machine.getMachineId()) < (
+                        target.getResistance(), target.getMachineId()):
+                    target = machine
+
+        if target is None:
+            return 0
+        return target.takeDamage(damage)

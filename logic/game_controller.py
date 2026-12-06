@@ -44,7 +44,7 @@ class GameController:
         self._errorMessage = ""                  # why the last scenario or settings failed, "" if they did not
         self._matchStartTime = None               # logical clock time when the match starts
         self._convoyManager = None               # movement of the convoy during the match
-        self._matchResult = ""                   # "" while the match goes on, "defeat" when it is lost
+        self._matchResult = ""                   # set when elimination, escape or the time limit ends the match
         self._matchEndTime = None                # logical time when the match ended
         # Configurable values of the game, starting with the default ones
         self._settings = Settings(
@@ -179,7 +179,7 @@ class GameController:
         if self._matchStartTime is None:
             return 0
         if self._matchEndTime is not None:
-            return self._matchEndTime - self._matchStartTime
+            return round(self._matchEndTime - self._matchStartTime, 10)
         return self._clock.getCurrentTime() - self._matchStartTime
 
     # Turn real time into fixed logical ticks and process the due simulation events.
@@ -208,6 +208,9 @@ class GameController:
             # Round fixed-step time so floating-point drift does not delay due events.
             nextTime = round(self._clock.getCurrentTime() + fixedStep, 10)
             self._clock.setCurrentTime(nextTime)
+            if self._phase == "playing":
+                # Same time: troop arrivals (1), attacks (2), convoy arrival (3), time limit (4).
+                self._eventManager.schedule(time=nextTime, priority=2, eventType="combatUpdate", data=None)
 
             # Due events one at a time, in (time, priority, sequence) order: the ones a handler
             # schedules for this tick are processed in their place. Each manager handles its own types
@@ -216,20 +219,36 @@ class GameController:
                 if self._deploymentManager is not None:
                     self._deploymentManager.handleEvent(event)
                 if self._convoyManager is not None:
-                    self._convoyManager.handleEvent(event)
-                    if self._convoyManager.getExitReached():
-                        self._finishMatch("defeat", self._convoyManager.getExitTime())
+                    self._handleMatchEvent(event)
 
                 if self._phase != "finished":
                     event = self._eventManager.popNextDue(self._clock.getCurrentTime())
 
-        self._clock.setAccumulator(accumulator)
+        if self._phase != "finished":
+            self._clock.setAccumulator(accumulator)
+
+    def _handleMatchEvent(self, event):
+        eventTime = event.getTime()
+        if event.getEventType() == "combatUpdate":
+            reward = self._convoyManager.resolveAttacks(eventTime)
+            if reward:
+                self._resourceManager.setAvailableMoney(self._resourceManager.getAvailableMoney() + reward)
+            if self._convoy.getAliveCount() == 0:
+                self._finishMatch("elimination", eventTime)
+        elif event.getEventType() == "matchTimeLimit":
+            self._finishMatch("survival", eventTime)
+        else:
+            self._convoyManager.handleEvent(event)
+            if self._convoyManager.getExitReached():
+                self._finishMatch("defeat", self._convoyManager.getExitTime())
 
     # End the match with result at the logical time endTime.
     def _finishMatch(self, result, endTime):
         self._phase = "finished"
         self._matchResult = result
         self._matchEndTime = endTime
+        self._clock.setCurrentTime(endTime)
+        self._clock.setAccumulator(0)
 
     
     # --------- Commands called by the UI from the "newGame" screen ----------
@@ -815,6 +834,8 @@ class GameController:
         self._phase = "playing"
         self._matchStartTime = self._clock.getCurrentTime()
         self._convoyManager.start(self._matchStartTime)
+        self._eventManager.schedule(time=round(self._matchStartTime + 300, 10), priority=4,
+                                    eventType="matchTimeLimit", data=None)
 
     # A tower is full when occupants and reserved places reach its capacity.
     def isTowerFull(self, towerLabel):

@@ -162,7 +162,7 @@ class MapRenderer:
                 screen.blit(self._terrain, (x, y), cache=True)
 
     # highlighted: edges drawn with a stripe on top (watched corridors of the maze, TE of the elevated graph).
-    def drawGraph(self, screen, graph, highlighted, scale, selectedTower=None, towers=None):
+    def drawGraph(self, screen, graph, highlighted, scale, selectedTower=None, towers=None, movePreview=None):
         if towers is None:
             towers = []
 
@@ -170,7 +170,10 @@ class MapRenderer:
         layer = graph.getId()
         positions = {}
         for label, node in nodes.items():
-            positions[label] = self.toScreen(node.getCoordinates(), scale)
+            coordinates = node.getCoordinates()
+            if movePreview is not None and node is movePreview[0]:
+                coordinates = movePreview[1]
+            positions[label] = self.toScreen(coordinates, scale)
 
         # Elevated graph: watch radius RV of every position that can hold a tower
         if layer == "ELEVATED":

@@ -37,12 +37,14 @@ class Game:
         # Top of each card of the shop (panel of the "deploy" phase); its "Comprar" button goes on the right
         self._shopRows = {"infantry": 110, "sniper": 162, "artillery": 214}
         self._inventoryTop = 278           # inventory of the shop, under the cards
-        self._orderButtonsY = 430          # row of the "A pie" and "Moto" buttons; "Helicóptero" goes 52 px below
-        self._helicopterInfoY = 534        # status line of the helicopter, under its button
-        self._startMatchButtonY = 580      # start button below the helicopter status
+        self._orderButtonsY = self._dimensions[1] - 236
+        self._helicopterInfoY = self._orderButtonsY - 44
+        self._startMatchButtonY = self._orderButtonsY + 104
         self._selectedSoldiers = []
         self._selectedTower = None
         self._dragStart = None
+        self._lastNodeClick = None
+        self._movePreview = None                 # (vertex, map coordinates) until the second click is released
         self._edgeEndpoints = None
         dialog = self._edgeDialogRect()
         self._edgeInputs = [
@@ -73,6 +75,7 @@ class Game:
         self._layoutWindow()
 
     def _layoutWindow(self):
+        self._resetMapGesture()
         self._dimensions = self._pixelTraductor.get_rect().size
         self._mapRenderer.setMapArea((0, 0, self._dimensions[0] - 280, self._dimensions[1]))
         self._mapRenderer.getParts()["font"] = self._pixelTraductor.font(20)
@@ -83,6 +86,9 @@ class Game:
         self._panelRenderer.setTitleFont(self._font)
         self._panelRenderer.setTextFont(self._messageFont)
         self._panelRenderer.setSmallFont(self._smallFont)
+        self._orderButtonsY = self._dimensions[1] - 236
+        self._helicopterInfoY = self._orderButtonsY - 44
+        self._startMatchButtonY = self._orderButtonsY + 104
         self._buttons = self._createButtons()
 
         # Move the existing inputs so typed values and keyboard focus survive a resize.
@@ -228,8 +234,11 @@ class Game:
         x = (self._dimensions[0] - width) // 2
         gap = 20                                          # space between two buttons on the same row
         leftX = (self._dimensions[0] - 2 * width - gap) // 2
-        panelX = self._dimensions[0] - 264              # left edge of the content of the side panel
-        panelWidth = 248                                # width of the content of the side panel
+        mapArea = self._mapRenderer.getMapArea()
+        sidebarWidth = self._dimensions[0] - mapArea.right
+        panelWidth = sidebarWidth - 32
+        panelX = mapArea.right + (sidebarWidth - panelWidth) // 2
+        editorTop = mapArea.centery - 50                # two 44 px buttons with a 12 px gap
         dialog = self._edgeDialogRect()
         return {
             "start": [
@@ -246,10 +255,10 @@ class Game:
                 Button("save", "Guardar", (leftX + width + gap, 560, width, height)),
             ],
             "game": [
-                Button("editMaze", "Crear laberinto (Gm)", (panelX, 130, panelWidth, 44)),
-                Button("editElevated", "Editar elevado (Ge)", (panelX, 186, panelWidth, 44)),
-                Button("finishMap", "Finalizar creación", (panelX, 242, panelWidth, 44)),
-                Button("backToMenu", "Volver al menú", (panelX, 298, panelWidth, 44)),
+                Button("editMaze", "Editar laberinto", (panelX, editorTop, panelWidth, 44)),
+                Button("editElevated", "Editar grafo elevado", (panelX, editorTop + 56, panelWidth, 44)),
+                Button("finishMap", "Finalizar creación", (panelX, editorTop + 112, panelWidth, 44)),
+                Button("backToMenu", "Volver al menú", (panelX, editorTop + 168, panelWidth, 44)),
                 # Shop of the "deploy" phase: one button at the right of each card of shopRows
                 Button("buyInfantry", "Comprar", (panelX + panelWidth - 88, self._shopRows["infantry"] + 8, 80, 30)),
                 Button("buySniper", "Comprar", (panelX + panelWidth - 88, self._shopRows["sniper"] + 8, 80, 30)),
@@ -370,6 +379,11 @@ class Game:
                 visible.append(button)
         return visible
 
+    def _resetMapGesture(self):
+        self._dragStart = None
+        self._lastNodeClick = None
+        self._movePreview = None
+
     def _handleMapInput(self, event):
         if self._orchestrator.getPhase() == "playing":
             return
@@ -381,15 +395,31 @@ class Game:
         mode = self._orchestrator.getEditMode()
         if mode not in ("MAZE", "ELEVATED"):
             return
-        
+
+        if event.type == pygame.WINDOWFOCUSLOST or (event.type == pygame.KEYDOWN and event.key == pygame.K_ESCAPE):
+            self._resetMapGesture()
+            return
+
         renderer = self._mapRenderer
         graph = self._orchestrator.getGraph()[mode]
         scale = renderer.getScale(self._orchestrator.getScenario())
 
+        if self._movePreview is not None:
+            self._handleVertexMove(event, scale)
+            return
+
         if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
-            self._dragStart = None
+            lastClick = self._lastNodeClick
+            self._resetMapGesture()
             if renderer.getMapArea().collidepoint(event.pos):
-                self._dragStart = (event.pos, renderer.findVertex(graph, event.pos, scale))
+                label = renderer.findVertex(graph, event.pos, scale)
+                self._dragStart = (event.pos, label)
+                if label is not None and lastClick is not None:
+                    vertex = graph.getVertexes()[label]
+                    lastVertex, lastPos, lastTime = lastClick
+                    if (vertex is lastVertex and pygame.time.get_ticks() - lastTime <= 400
+                            and pygame.Vector2(lastPos).distance_to(event.pos) <= 6):
+                        self._movePreview = (vertex, vertex.getCoordinates())
 
         elif event.type == pygame.MOUSEBUTTONUP and event.button == 1 and self._dragStart is not None:
             start, origin = self._dragStart
@@ -399,6 +429,9 @@ class Game:
                 return
             
             destination = renderer.findVertex(graph, event.pos, scale)
+            if origin is not None and origin == destination and pygame.Vector2(start).distance_to(event.pos) <= 4:
+                self._lastNodeClick = (graph.getVertexes()[origin], event.pos, pygame.time.get_ticks())
+                return
             # Maze corridor: created at once with the default velocity. Elevated bridge: dialog for its resistance
             if origin is not None and destination is not None and origin != destination and mode == "MAZE":
                 self._orchestrator.saveMapEdge(origin, destination)
@@ -420,8 +453,25 @@ class Game:
                 
             self._orchestrator.markMazeVertex(label, role)
 
-        elif event.type == pygame.WINDOWFOCUSLOST:
-            self._dragStart = None
+    def _handleVertexMove(self, event, scale):
+        released = event.type == pygame.MOUSEBUTTONUP and event.button == 1
+        if event.type != pygame.MOUSEMOTION and not released:
+            return
+
+        vertex, _ = self._movePreview
+        start, label = self._dragStart
+        renderer = self._mapRenderer
+        original = renderer.toScreen(vertex.getCoordinates(), scale)
+        # Keep the point where the player grabbed the node under the pointer.
+        position = (original[0] + event.pos[0] - start[0], original[1] + event.pos[1] - start[1])
+        coordinates = renderer.toMap(position, scale)
+        if coordinates is not None and renderer.getMapArea().collidepoint(event.pos):
+            self._movePreview = (vertex, coordinates)
+            if released and event.pos != start:
+                self._orchestrator.moveMapVertex(label, coordinates)
+
+        if released:
+            self._resetMapGesture()
 
     def _handleDeployInput(self, event):
         if event.type != pygame.MOUSEBUTTONUP or event.button != 1:
@@ -498,7 +548,7 @@ class Game:
                 self._currentScreen = "newGame"
 
         elif self._currentScreen == "game":
-            self._dragStart = None
+            self._resetMapGesture()
             if buttonId == "finishMap":
                 # A new deployment starts without the selection of a previous game
                 if self._orchestrator.finishMap():
@@ -594,7 +644,8 @@ class Game:
             self._drawTitle("Nueva Partida")
             errorMessage = self._orchestrator.getErrorMessage()
             if errorMessage:
-                self._panelRenderer.drawMessageBox(self._pixelTraductor, errorMessage, top=500)
+                self._panelRenderer.drawMessageBox(self._pixelTraductor, errorMessage,
+                                                   topRight=self._orchestrator.getScenarioSource() == "ai")
         elif self._currentScreen == "settings":
             self._drawTitle("Configuración")
             for numberInput in self._settingsInputs:
@@ -689,6 +740,7 @@ class Game:
                                          scale=scale,
                                          selectedTower=self._selectedTower,
                                          towers=self._orchestrator.getTowers(),
+                                         movePreview=self._movePreview,
                                      ))
         travellers = self._orchestrator.getTravellers()
         self._mapRenderer.drawTravellers(
@@ -708,7 +760,7 @@ class Game:
                 formation=self._orchestrator.getConvoyFormation(),
                 icons=self._panelRenderer.getSmallIcons(),
             )
-        if self._dragStart is not None and self._dragStart[1] is not None:
+        if self._movePreview is None and self._dragStart is not None and self._dragStart[1] is not None:
             graph = self._orchestrator.getGraph()[self._orchestrator.getEditMode()]
             node = graph.getVertexes()[self._dragStart[1]]
             self._pixelTraductor.line((254, 218, 105), renderer.toScreen(node.getCoordinates(), scale),

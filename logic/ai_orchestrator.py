@@ -155,9 +155,9 @@ class AIOrchestrator:
         return (
             "Choose a varied convoy for a WarGraph match with "
             + str(deployedSoldiers) + " defenders already in towers. "
-            "Return only a JSON object of the form {\"convoy\":{\"tanks\":2,\"trucks\":1,\"robots\":3}}. "
-            "Choose your own counts. Each must be a non-negative integer. "
-            "Use 1 to 256 machines in total and keep the formation appropriate for the defenders."
+            "Choose a total of 30 to 250 machines, inclusive, according to the number of defenders. "
+            "Distribute that total among tanks, trucks and robots using non-negative integer counts. "
+            "Return only a JSON object, for example {\"convoy\":{\"tanks\":15,\"trucks\":25,\"robots\":40}}."
         )
 
     # Ask the model for the convoy composition at match start.

@@ -64,20 +64,21 @@ class PanelRenderer:
         }
         screen.blit(self._textFont.render(statuses[editMode], True, (246, 198, 98)), (x, 75))
 
-        # Each text starts under the previous one, so a long error never covers the help
-        y = 370
+        # Editor instructions sit between the heading and the centred graph controls.
+        y = 116
         if editMode in ("MAZE", "ELEVATED"):
-            y = self._drawText(screen, panel, "Haz clic para crear un nodo. Arrastra entre dos nodos para crear o editar su arista.", y) + 10
+            y = self._drawText(screen, panel, "Clic: crear nodo. Arrastra entre nodos para editar su arista. "
+                               "Doble clic y arrastra: mover nodo. Esc: cancelar.", y, font=self._smallFont) + 10
         if editMode == "MAZE":
-            y = self._drawText(screen, panel, "Sobre un nodo, pulsa I para marcar IN u O para marcar OUT.", y) + 10
+            self._drawText(screen, panel, "Sobre un nodo, pulsa I para marcar IN u O para marcar OUT.", y, font=self._smallFont)
         if editMode == "ELEVATED":
-            y = self._drawText(
+            self._drawText(
                 screen, panel,
                 "El círculo de cada nodo es su radio de vigilancia RV: vigila los corredores cuyo punto blanco quede dentro.",
-                y, (190, 186, 178),
-            ) + 10
+                y, (190, 186, 178), self._smallFont,
+            )
         if errorMessage:
-            self._drawText(screen, panel, errorMessage, y + 6, (255, 152, 143))
+            self._drawText(screen, panel, errorMessage, panel.centery + 180, (255, 152, 143))
 
     # Card at the top of the map with the result of the tower planning: only the colour legend
     # of the map, or a warning when no tower was chosen.
@@ -107,7 +108,7 @@ class PanelRenderer:
         # Legend of the map colours; the card is as wide as its content and centred on the map
         legend = (
             ("line", (235, 35, 45), f"Árbol TE ({len(planner.getSupplyTree())} aristas)"),
-            ("line", (176, 102, 255), f"Vigilados {planner.getTotalCoverage():.1f} de {planner.getTotalLength():.1f} m"),
+            ("line", (176, 102, 255), f"Vigilados"),
             ("circle", (132, 214, 227), "Radio RV"),
             ("dot", (245, 240, 225), "Punto medio"),
         )
@@ -152,7 +153,7 @@ class PanelRenderer:
         y = inventoryTop + 26 + row * 32
         return pygame.Rect(x, y, 36, 30)
 
-    def drawMessageBox(self, screen, message, top):
+    def drawMessageBox(self, screen, message, top=500, topRight=False):
         bounds = screen.get_rect()
         padding = 16
         maxWidth = min(600, bounds.width - 4 * padding)
@@ -167,7 +168,10 @@ class PanelRenderer:
             textWidth = max(textWidth, self._textFont.size(row)[0])
         lineHeight = self._textFont.get_linesize()
         box = pygame.Rect(0, top, textWidth + 2 * padding, len(rows) * lineHeight + 2 * padding)
-        box.centerx = bounds.centerx
+        if topRight:
+            box.topright = (bounds.right - padding, bounds.top + padding)
+        else:
+            box.centerx = bounds.centerx
         self._drawCard(screen, box, (222, 190, 125))
         y = box.top + padding
         for row in rows:
@@ -177,7 +181,7 @@ class PanelRenderer:
 
     # Compact shop of the "deploy" phase: budget, one card per soldier kind, the inventory and
     # the helicopter status. shopRows: kind -> top of its card; Game puts the "Comprar" button
-    # at the right of each card and the transport buttons between the inventory and helicopterInfoY.
+    # at the right of each card and the transport buttons below the helicopter status.
     def drawShop(self, screen, panel, resourceManager, shopRows, inventoryTop, errorMessage,
                  selectedSoldiers, selectedTower, deploymentManager, helicopterInfoY):
         screen.fill((30, 28, 42), panel)
@@ -210,7 +214,10 @@ class PanelRenderer:
 
         # Inventory: one small image per soldier waiting at the base
         inventory = resourceManager.getInventory()
-        header = self._textFont.render(f"Inventario ({len(inventory)})", True, (246, 198, 98))
+        if len(inventory) == 0:
+            header = self._textFont.render(f"Inventario", True, (246, 198, 98))
+        else:
+            header = self._textFont.render(f"Inventario ({len(inventory)})", True, (246, 198, 98))
         screen.blit(header, (x, inventoryTop))
 
         y = inventoryTop + 26
@@ -256,7 +263,7 @@ class PanelRenderer:
             screen.blit(self._smallFont.render(status, True, statusColor), (x + 30, helicopterInfoY + 20))
 
         if errorMessage:
-            self._drawText(screen, panel, errorMessage, max(y + 6, 640), (255, 152, 143), self._smallFont)
+            self._drawText(screen, panel, errorMessage, panel.bottom - 80, (255, 152, 143), self._smallFont)
 
     # Draw tower status and each soldier's effective range during the match.
     # convoyDecision: why the convoy chose its last corridor (the UI must explain route changes).

@@ -1,5 +1,6 @@
 import asyncio
 from math import dist, isfinite
+from sys import float_info
 
 from logic.persistence import Persistence
 from logic.convoy_manager import ConvoyManager
@@ -37,6 +38,8 @@ class GameController:
         self._convoyCounts = None                # {"tanks", "trucks", "robots"} of the current convoy
         self._aiOrchestrator = aiOrchestrator    # "Generar con IA" flow (logic.ai_orchestrator.AIOrchestrator)
         self._scenario = None                    # dictionary of the last valid scenario (AI or JSON)
+        self._scenarioSource = "manual"
+        self._editorEdges = set()                # edges whose weights the editor derived from geometry
         self._editMode = "select"
         self._phase = "edit"                     # edit -> deploy -> loading -> playing -> finished
         self._towerPlanner = None                # result of the tower planning (logic.tower_planner.TowerPlanner)
@@ -137,6 +140,12 @@ class GameController:
 
     def setScenario(self, scenario):
         self._scenario = scenario
+        self._scenarioSource = "json"
+        if scenario is None:
+            self._scenarioSource = "manual"
+
+    def getScenarioSource(self):
+        return self._scenarioSource
 
     def getErrorMessage(self):
         return self._errorMessage
@@ -267,6 +276,7 @@ class GameController:
     # Return True if the scenario is valid (kept in scenario); otherwise False with errorMessage.
     async def createWithAI(self):
         self._scenario = None
+        self._scenarioSource = "ai"
 
         if not await self._aiOrchestrator.generateScenario():
             self._errorMessage = self._aiOrchestrator.getErrorMessage()
@@ -281,6 +291,7 @@ class GameController:
     # Return True if the scenario is valid (kept in scenario); otherwise False with errorMessage.
     def loadFromJSON(self, path):
         self._scenario = None
+        self._scenarioSource = "json"
 
         # 2. Validate the imported JSON
         try:
@@ -315,6 +326,7 @@ class GameController:
     # It starts with the settings screen, so there is no scenario and no error yet.
     def createManually(self):
         self._scenario = None
+        self._scenarioSource = "manual"
         self._errorMessage = ""
 
         return self.readSettings()
@@ -362,6 +374,7 @@ class GameController:
 
     def _prepareMap(self):
         self._editMode = "select"
+        self._editorEdges.clear()
         self._phase = "edit"
         self._matchStartTime = None
         self._matchEndTime = None
@@ -429,8 +442,8 @@ class GameController:
         drawGraph(self._graph["ELEVATED"], supplyTree)
 
     def canEdit(self, layer):
-        return (self._editMode != "finished" and
-                (layer == "ELEVATED" or (layer == "MAZE" and self._scenario is None)))
+        return (self._phase == "edit" and self._editMode != "finished" and
+                (layer == "ELEVATED" or (layer == "MAZE" and self._scenarioSource in ("manual", "ai"))))
 
     def selectLayer(self, layer):
         if not self.canEdit(layer):
@@ -469,6 +482,41 @@ class GameController:
                         height=height, watchRadius=watchRadius)
         graph.insertVertex(vertex)
         self._errorMessage = ""
+
+    def moveMapVertex(self, label, coordinates):
+        if not self.canEdit(self._editMode):
+            return False
+        nodes = self._graph[self._editMode].getVertexes()
+        if label not in nodes:
+            return False
+        if not isinstance(coordinates, (list, tuple)) or len(coordinates) != 2:
+            return False
+        for value in coordinates:
+            if type(value) not in (int, float) or not 0 < value <= float_info.max:
+                self._errorMessage = "El nodo debe quedar dentro del mapa, con coordenadas positivas y finitas."
+                return False
+
+        vertex = nodes[label]
+        updates = []
+        for edge in vertex.getEdges():
+            otherLabel = edge.getOtherLabel(label)
+            if otherLabel == label:
+                continue  # A scenario may contain a self-loop with an explicit length.
+            length = dist(coordinates, nodes[otherLabel].getCoordinates())
+            if not isfinite(length) or length <= 0:
+                self._errorMessage = "Dos nodos conectados deben tener una distancia positiva y finita."
+                return False
+            if edge in self._editorEdges:
+                updates.append((edge, length))
+
+        # Commit only after every incident edge has been checked.
+        vertex.setCoordinates(list(coordinates))
+        for edge, length in updates:
+            edge.setLength(length)
+            if self._editMode == "ELEVATED":
+                edge.setTimes(self._bridgeTimes(length))
+        self._errorMessage = ""
+        return True
 
     def markMazeVertex(self, label, role):
         if self._editMode != "MAZE" or not self.canEdit("MAZE") or role not in ("IN", "OUT"):
@@ -543,25 +591,23 @@ class GameController:
         # Maze corridor: length and velocity only, t(e) = length / velocity
         if self._editMode == "MAZE":
             if edge is None:
-                corridor = Edge(labels=(origin, destination), resistance=None, times={}, length=length, velocity=value)
-                graph.insertEdge(corridor)
+                edge = Edge(labels=(origin, destination), resistance=None, times={}, length=length, velocity=value)
+                graph.insertEdge(edge)
             else:
                 edge.setLength(length)
                 edge.setVelocity(value)
 
+            self._editorEdges.add(edge)
             self._errorMessage = ""
             return True
 
         # Elevated bridge: resistance, and times on foot (5 km/h) and by motorcycle (three times faster)
         resistance = value
-        transports = self._groundTransports()
-        times = {
-            "feet": length / transports["feet"].getVelocity(),
-            "motorcycle": length / transports["motorcycle"].getVelocity(),
-        }
+        times = self._bridgeTimes(length)
 
         if edge is None:
-            graph.insertEdge(Edge(labels=(origin, destination), resistance=resistance, times=times, length=length))
+            edge = Edge(labels=(origin, destination), resistance=resistance, times=times, length=length)
+            graph.insertEdge(edge)
         else:
             # The rebuilt bridge goes back to the resistance typed here
             edge.setResistance(resistance)
@@ -569,8 +615,16 @@ class GameController:
             edge.setLength(length)
             edge.setTimes(times)
 
+        self._editorEdges.add(edge)
         self._errorMessage = ""
         return True
+
+    def _bridgeTimes(self, length):
+        transports = self._groundTransports()
+        return {
+            "feet": length / transports["feet"].getVelocity(),
+            "motorcycle": length / transports["motorcycle"].getVelocity(),
+        }
 
     # Close the map editor and plan the towers (TE, S(p) rounds).
     # Return True and go to the "deploy" phase, or False with errorMessage and nothing changed.

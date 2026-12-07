@@ -24,10 +24,10 @@ class PixelTraductor:
         self._scale = min(width / self._designSize[0], height / self._designSize[1])
         self._bounds.size = ceil(width / self._scale), ceil(height / self._scale)
         self._bitmaps.clear()
-        self.set_clip(None)
+        self.setClip(None)
         return True
 
-    def get_rect(self):
+    def getRect(self):
         return self._bounds.copy()
 
     def toLayout(self, position):
@@ -47,10 +47,10 @@ class PixelTraductor:
         right, bottom = self._point(rect.bottomright)
         return pygame.Rect(left, top, right - left, bottom - top)
 
-    def get_clip(self):
+    def getClip(self):
         return self._clip
 
-    def set_clip(self, rect):
+    def setClip(self, rect):
         self._clip = rect
         if rect is not None:
             rect = self._rectangle(rect)
@@ -72,10 +72,17 @@ class PixelTraductor:
         pygame.draw.line(self._display, color, self._point(start), self._point(end), self._pixels(width))
 
     def lines(self, color, closed, points, width):
-        pygame.draw.lines(self._display, color, closed, list(map(self._point, points)), self._pixels(width))
+        pygame.draw.lines(self._display, color, closed, self._points(points), self._pixels(width))
 
     def polygon(self, color, points):
-        pygame.draw.polygon(self._display, color, list(map(self._point, points)))
+        pygame.draw.polygon(self._display, color, self._points(points))
+
+    # Every point of points converted to display pixels.
+    def _points(self, points):
+        pixelPoints = []
+        for position in points:
+            pixelPoints.append(self._point(position))
+        return pixelPoints
 
     def blit(self, image, position, cache=False):
         if isinstance(position, pygame.Rect):

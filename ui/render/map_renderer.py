@@ -54,8 +54,6 @@ class MapRenderer:
         self._parts["tree"] = self._makeTree()
         self._parts["bush"] = self._makeBush()
         self._parts["lake"] = self._makeLake()
-        if "font" not in self._parts:
-            self._parts["font"] = pygame.font.Font(None, 20)
         for layer, color in (("MAZE", (71, 49, 38)), ("ELEVATED", (209, 171, 110))):
             stamp = pygame.Surface((10, 10), pygame.SRCALPHA)
             pygame.draw.circle(stamp, color, (5, 5), 5)
@@ -335,7 +333,7 @@ class MapRenderer:
             occupancyColor = (255, 132, 126)
         text = self._parts["font"].render(str(occupied) + "/" + str(tower.getCapacity()), True, occupancyColor,
                                           (49, 44, 42))
-        screen.blit(text, text.get_rect(midleft=(towerRect.right + 4, towerRect.top + 14)))
+        screen.blit(text, text.getRect(midleft=(towerRect.right + 4, towerRect.top + 14)))
 
     # Attacks of the last seconds (GameController.getRecentShots), drawn over the convoy.
     # Each kind has its own effect: an infantry tracer, the instant line of a sniper and an artillery
@@ -457,7 +455,7 @@ class MapRenderer:
     def _drawOutlinedText(self, screen, message, color, center):
         font = self._parts["font"]
         outline = font.render(message, True, (30, 24, 24))
-        rect = outline.get_rect(center=center)
+        rect = outline.getRect(center=center)
         for offsetX, offsetY in ((-1, 0), (1, 0), (0, -1), (0, 1)):
             screen.blit(outline, (rect.left + offsetX, rect.top + offsetY))
         screen.blit(font.render(message, True, color), rect)
@@ -504,7 +502,8 @@ class MapRenderer:
 
     # Convoy as a pin over its position: a plate with one sprite per live machine kind (facing the
     # direction of the corridor), the number of machines of each kind and the resistance bar.
-    def drawConvoy(self, screen, coordinates, scale, formation, icons):
+    # resistanceStyle: (fraction, colour) of the bar, from PanelRenderer.getResistanceStyle.
+    def drawConvoy(self, screen, coordinates, scale, formation, icons, resistanceStyle):
         x, y = self.toScreen(coordinates, scale)
 
         # Sprites of the kinds that still have live machines
@@ -554,19 +553,12 @@ class MapRenderer:
         for sprite, count in items:
             screen.blit(sprite, sprite.get_rect(bottomleft=(left, spriteBottom)))
             text = font.render("x" + str(count), True, (255, 230, 220))
-            screen.blit(text, text.get_rect(midtop=(left + sprite.get_width() // 2, spriteBottom + 1)))
+            screen.blit(text, text.getRect(midtop=(left + sprite.get_width() // 2, spriteBottom + 1)))
             left += sprite.get_width() + gap
 
         # Resistance of the whole convoy
         bar = pygame.Rect(plate.left + padding, plate.bottom - 9, plate.width - 2 * padding, 4)
-        fraction = 0
-        if formation["maxResistance"] > 0:
-            fraction = formation["resistance"] / formation["maxResistance"]
-        color = (120, 200, 90)
-        if fraction <= 0.25:
-            color = (226, 72, 60)
-        elif fraction <= 0.5:
-            color = (240, 190, 70)
+        fraction, color = resistanceStyle
         screen.rect((20, 14, 16), bar)
         screen.rect(color, (bar.left, bar.top, round(bar.width * fraction), bar.height))
 
@@ -587,7 +579,7 @@ class MapRenderer:
                 marker = (coordinates[0] + 10, coordinates[1] - 12)
                 screen.circle((246, 198, 98), marker, 8)
                 label = self._parts["font"].render("M", True, (44, 37, 40))
-                screen.blit(label, label.get_rect(center=marker))
+                screen.blit(label, label.getRect(center=marker))
 
     # Circle of radius RV: a maze corridor is watched when its midpoint (white dot) falls inside.
     def _drawWatchRadius(self, screen, pos, node, scale):
@@ -608,10 +600,8 @@ class MapRenderer:
             screen.line((76, 78, 82), start, end, width=10)
             steps = max(1, math.ceil(math.dist(start, end) / 5))
             for step in range(0, steps + 1, 3):
-                progress = step / steps
-                x = round(start[0] + (end[0] - start[0]) * progress)
-                y = round(start[1] + (end[1] - start[1]) * progress)
-                screen.circle((178, 180, 184), (x, y), 2)
+                point = self._lerp(start, end, step / steps)
+                screen.circle((178, 180, 184), (round(point[0]), round(point[1])), 2)
             return
 
         maze = layer == "MAZE"
@@ -622,9 +612,9 @@ class MapRenderer:
 
         steps = max(1, math.ceil(math.dist(start, end) / 5))
         for step in range(steps + 1):
-            t = step / steps
-            x = round(start[0] + (end[0] - start[0]) * t)
-            y = round(start[1] + (end[1] - start[1]) * t)
+            point = self._lerp(start, end, step / steps)
+            x = round(point[0])
+            y = round(point[1])
             screen.blit(self._parts[layer], (x - 5, y - 5), cache=True)
             if maze and step % 3 == 0:
                 screen.fill((111, 84, 56), (x - 1, y, 3, 2))
@@ -668,5 +658,5 @@ class MapRenderer:
     # Label of a vertex, under it and inside the map.
     def _drawCaption(self, screen, pos, caption):
         text = self._parts["font"].render(caption, True, (252, 244, 220), (49, 44, 42))
-        rect = text.get_rect(midtop=(pos[0], pos[1] + 10)).clamp(self._mapArea)
+        rect = text.getRect(midtop=(pos[0], pos[1] + 10)).clamp(self._mapArea)
         screen.blit(text, rect)

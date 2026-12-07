@@ -35,7 +35,6 @@ class GameController:
         self._convoy = convoy                    # enemy convoy of the match, None until it is ready
         self._convoyRequest = None               # asyncio task that prepares the convoy while "loading"
         self._scenarioRequest = None
-        self._convoyCounts = None                # {"tanks", "trucks", "robots"} of the current convoy
         self._aiOrchestrator = aiOrchestrator    # "Generar con IA" flow (logic.ai_orchestrator.AIOrchestrator)
         self._scenario = None                    # dictionary of the last valid scenario (AI or JSON)
         self._scenarioSource = "manual"
@@ -51,7 +50,7 @@ class GameController:
         self._matchEndTime = None                # logical time when the match ended
         # Configurable values of the game, starting with the default ones
         self._settings = Settings(
-            dimensions=[1280, 720], k=5, do=60, theta=90, hn=3, alpha=10, tp=30,
+            k=5, do=60, theta=90, hn=3, alpha=10, tp=30,
             budget=3000, beta=0.1, helicopterCost=200, helicopterSpeed=10,
             towerHeight=10, watchRadius=10, corridorVelocity=5,
         )
@@ -123,12 +122,6 @@ class GameController:
     def setConvoyRequest(self, convoyRequest):
         self._convoyRequest = convoyRequest
 
-    def getConvoyCounts(self):
-        return self._convoyCounts
-
-    def setConvoyCounts(self, convoyCounts):
-        self._convoyCounts = convoyCounts
-
     def getAiOrchestrator(self):
         return self._aiOrchestrator
 
@@ -137,12 +130,6 @@ class GameController:
 
     def getScenario(self):
         return self._scenario
-
-    def setScenario(self, scenario):
-        self._scenario = scenario
-        self._scenarioSource = "json"
-        if scenario is None:
-            self._scenarioSource = "manual"
 
     def getScenarioSource(self):
         return self._scenarioSource
@@ -207,7 +194,7 @@ class GameController:
             self._receiveConvoy()
 
         # When the match is over the updates stop (section 11)
-        if self._clock.getStopped() or self._phase == "finished":
+        if self._phase == "finished":
             return
 
         accumulator = self._clock.getAccumulator() + realDelta * self._clock.getScale()
@@ -386,7 +373,6 @@ class GameController:
         if self._convoyRequest is not None:
             self._convoyRequest.cancel()
             self._convoyRequest = None
-        self._convoyCounts = None
         self._convoy = None
         self._towerPlanner = None
         self._deploymentManager = None
@@ -538,21 +524,19 @@ class GameController:
                     self._errorMessage = "La entrada (IN) y la salida (OUT) no pueden estar unidas por una arista."
                     return
 
-        for node in nodes.values():
-            if node.getType() == role:
-                node.setType("NORMAL")
+        for node in self._graph["MAZE"].getVertexesByType(role):
+            node.setType("NORMAL")
         nodes[label].setType(role)
         self._errorMessage = ""
 
     def getMapEdge(self, origin, destination):
         if not self.canEdit(self._editMode):
             return None
-        nodes = self._graph[self._editMode].getVertexes()
-        if origin in nodes:
-            for edge in nodes[origin].getEdges():
-                if edge.getLabels() in ((origin, destination), (destination, origin)):
-                    return edge
-        return None
+
+        edges = self._graph[self._editMode].getEdgesBetween(origin, destination)
+        if not edges:
+            return None
+        return edges[0]
 
     # Create or update the edge between origin and destination in the layer being edited.
     # value is the resistance of an elevated bridge. A maze corridor ignores it and always uses
@@ -633,11 +617,9 @@ class GameController:
         if self._phase != "edit":
             return False
 
-        roles = []
-        for node in self._graph["MAZE"].getVertexes().values():
-            roles.append(node.getType())
-
-        if roles.count("IN") != 1 or roles.count("OUT") != 1:
+        entries = self._graph["MAZE"].getVertexesByType("IN")
+        exits = self._graph["MAZE"].getVertexesByType("OUT")
+        if len(entries) != 1 or len(exits) != 1:
             self._errorMessage = "Marca un nodo IN y otro OUT en el laberinto antes de finalizar."
             return False
 
@@ -710,7 +692,7 @@ class GameController:
         for label in self._towerPlanner.getTowerLabels():
             vertex = vertexes[label]
             vertex.setType("TOWER")
-            towers.append(Tower(label, vertex.getHeight(), vertex.getWatchRadius()))
+            towers.append(Tower(label, vertex.getHeight()))
         return towers
 
     # Soldier class of each kind the player can buy. A new kind only needs a new entry.
@@ -721,7 +703,7 @@ class GameController:
     def _buildCosts(self):
         costs = {}
         for kind, soldierClass in self._soldierClasses().items():
-            costs[kind] = soldierClass(coordinates=[0, 0]).getCost()
+            costs[kind] = soldierClass().getCost()
 
         costs["helicopterFlight"] = self._settings.getHelicopterCost()
         return costs
@@ -755,9 +737,7 @@ class GameController:
             self._errorMessage = "Las torres no tienen cupo para más soldados (3 por torre)."
             return False
 
-        baseLabel = self._towerPlanner.getBaseLabel()
-        baseCoordinates = self._graph["ELEVATED"].getVertexes()[baseLabel].getCoordinates()
-        soldier = soldierClasses[kind](coordinates=list(baseCoordinates))
+        soldier = soldierClasses[kind]()
 
         if not self._resourceManager.purchase(soldier):
             self._errorMessage = self._resourceManager.getErrorMessage()
@@ -798,13 +778,11 @@ class GameController:
             self._errorMessage = "Despliega al menos un soldado antes de iniciar."
             return False
 
-        entry = None
-        for vertex in self._graph["MAZE"].getVertexes().values():
-            if vertex.getType() == "IN":
-                entry = vertex
-        if entry is None:
+        entries = self._graph["MAZE"].getVertexesByType("IN")
+        if not entries:
             self._errorMessage = "Falta la entrada del laberinto para colocar el convoy."
             return False
+        entry = entries[0]
 
         # Convoy of the JSON file, or None so that Groq chooses it
         counts = None
@@ -866,14 +844,13 @@ class GameController:
 
         counts, convoy = result
         self._convoy = convoy
-        self._convoyCounts = counts
         if self._scenario is not None:
             self._scenario["convoy"] = counts
 
         exitLabel = None
-        for vertex in self._graph["MAZE"].getVertexes().values():
-            if vertex.getType() == "OUT":
-                exitLabel = vertex.getLabel()
+        exits = self._graph["MAZE"].getVertexesByType("OUT")
+        if exits:
+            exitLabel = exits[0].getLabel()
 
         self._convoyManager = ConvoyManager(
             mazeGraph=self._graph["MAZE"],
@@ -893,26 +870,30 @@ class GameController:
                                     eventType="matchTimeLimit", data=None)
 
     # A tower is full when occupants and reserved places reach its capacity.
+    # Towers exist only after finishMap, together with the DeploymentManager.
     def isTowerFull(self, towerLabel):
-        for tower in self._towers:
-            if tower.getVertexLabel() == towerLabel:
-                return tower.getFreeSlots() <= 0
-        return False
+        if self._deploymentManager is None:
+            return False
+
+        tower = self._deploymentManager.findTower(towerLabel)
+        if tower is None:
+            return False
+        return tower.getFreeSlots() <= 0
+
+    # Logical time to draw now: the clock plus the real time not yet turned into ticks.
+    def _getRenderTime(self):
+        return self._clock.getCurrentTime() + self._clock.getAccumulator()
 
     # Convoy position and remaining route for drawing, or None before the match.
     def getConvoyPosition(self):
         if self._convoyManager is None:
             return None
-
-        renderTime = self._clock.getCurrentTime() + self._clock.getAccumulator()
-        return self._convoyManager.getConvoyPosition(renderTime)
+        return self._convoyManager.getConvoyPosition(self._getRenderTime())
 
     def getConvoyRouteCoordinates(self):
         if self._convoyManager is None:
             return []
-
-        renderTime = self._clock.getCurrentTime() + self._clock.getAccumulator()
-        return self._convoyManager.getRouteCoordinates(renderTime)
+        return self._convoyManager.getRouteCoordinates(self._getRenderTime())
 
     # Live machines of each kind, resistance and direction of the convoy, or None before the match.
     def getConvoyFormation(self):
@@ -939,13 +920,10 @@ class GameController:
         if self._convoyManager is None:
             return []
 
-        renderTime = (self._clock.getCurrentTime() + self._clock.getAccumulator() +
-                      extraRealTime * self._clock.getScale())
+        renderTime = self._getRenderTime() + extraRealTime * self._clock.getScale()
         return self._convoyManager.getRecentShots(renderTime)
 
     def getTravellers(self):
         if self._deploymentManager is None:
             return []
-
-        renderTime = self._clock.getCurrentTime() + self._clock.getAccumulator()
-        return self._deploymentManager.getTravellers(renderTime)
+        return self._deploymentManager.getTravellers(self._getRenderTime())

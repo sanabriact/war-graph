@@ -1,11 +1,10 @@
 # Configurable values of a game. Each attribute matches one "params" key of
-# data/scenario_schema.txt (shown next to it), except dimensions, towerHeight, watchRadius
+# data/scenario_schema.txt (shown next to it), except towerHeight, watchRadius
 # and corridorVelocity, which are not in "params".
 class Settings:
-    def __init__(self, dimensions, k, do, theta, hn, alpha, tp, budget, beta, helicopterCost,
+    def __init__(self, k, do, theta, hn, alpha, tp, budget, beta, helicopterCost,
                  helicopterSpeed, towerHeight, watchRadius, corridorVelocity):
-        self._dimensions = dimensions            # [width, height] of the map
-        self._k = k                              # config_towers: max number of towers
+        self._k = k                             # config_towers: max number of towers
         self._do = do                            # config_score_time: D0, reference time in S(p)
         self._theta = theta                      # config_angle: angle in degrees (0 to 360)
         self._hn = hn                            # config_helicopter_uses: times the helicopter can be used
@@ -18,12 +17,6 @@ class Settings:
         self._towerHeight = towerHeight          # z of an elevated vertex without "height" (metres)
         self._watchRadius = watchRadius          # RV of an elevated vertex without "watch_radius" (metres)
         self._corridorVelocity = corridorVelocity  # velocity (m/s) of the maze corridors made in the manual editor
-
-    def getDimensions(self):
-        return self._dimensions
-
-    def setDimensions(self, dimensions):
-        self._dimensions = dimensions
 
     def getK(self):
         return self._k

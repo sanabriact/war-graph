@@ -38,28 +38,6 @@ class Graph:
                 edges.append(edge)
         return edge
 
-    # Check whether the available edges contain a cycle.
-    def hasCycle(self):
-        visited = set()
-        for label in self._vertexes:
-            if label not in visited and self._hasCycleFrom(label, None, visited):
-                return True
-        return False
-
-    # Depth-first search: reaching a visited vertex through an edge other than the one
-    # used to arrive (parentEdge) closes a cycle. Comparing edges also detects parallel edges.
-    def _hasCycleFrom(self, label, parentEdge, visited):
-        visited.add(label)
-        for edge in self._vertexes[label].getEdges():
-            if edge.getAvailable():
-                otherLabel = edge.getOtherLabel(label)
-                if otherLabel not in visited:
-                    if self._hasCycleFrom(otherLabel, edge, visited):
-                        return True
-                elif edge is not parentEdge:
-                    return True
-        return False
-
     # True if every vertex can be reached from any other through available edges.
     # Breadth-first search from one vertex: the graph is connected if it visits all of them.
     # An empty graph is considered connected; the other rules (IN/OUT, BASE) reject it.
@@ -83,29 +61,22 @@ class Graph:
 
         return len(visited) == len(self._vertexes)
 
-    # Return the edges of a minimum spanning tree from startLabel,
-    # or of a minimum spanning forest when no start label is given.
-    def prim(self, startLabel=None, weightKey="length"):
-        if startLabel is not None and startLabel not in self._vertexes:
+    # Return the edges of a minimum spanning tree from startLabel.
+    def prim(self, startLabel, weightKey="length"):
+        if startLabel not in self._vertexes:
             raise ValueError("Start label must exist in the graph")
 
         solution = []
-        visited = set()
-        if startLabel is not None:
-            startLabels = [startLabel]
-        else:
-            startLabels = list(self._vertexes)
-        for currentStartLabel in startLabels:
-            if currentStartLabel not in visited:
-                visited.add(currentStartLabel)
-                frontier = Queue(isPriority=True)
-                self._pushFrontier(currentStartLabel, visited, frontier, weightKey)
-                while not frontier.isEmpty():
-                    nextLabel, edge = frontier.dequeue()
-                    if nextLabel not in visited:
-                        visited.add(nextLabel)
-                        solution.append(edge)
-                        self._pushFrontier(nextLabel, visited, frontier, weightKey)
+        visited = {startLabel}
+        frontier = Queue(isPriority=True)
+        self._pushFrontier(startLabel, visited, frontier, weightKey)
+
+        while not frontier.isEmpty():
+            nextLabel, edge = frontier.dequeue()
+            if nextLabel not in visited:
+                visited.add(nextLabel)
+                solution.append(edge)
+                self._pushFrontier(nextLabel, visited, frontier, weightKey)
         return solution
 
     # Return (distances, path): distances maps each label to (previous label, distance)
@@ -180,6 +151,45 @@ class Graph:
                     seen.add(edge)
                     edges.append(edge)
         return edges
+
+    # Vertexes whose type is vertexType ("IN", "OUT", "BASE", "TOWER" or "NORMAL"), in insertion order.
+    def getVertexesByType(self, vertexType):
+        vertexes = []
+        for vertex in self._vertexes.values():
+            if vertex.getType() == vertexType:
+                vertexes.append(vertex)
+        return vertexes
+
+    # Every edge that joins firstLabel and secondLabel (more than one with parallel edges), available or not.
+    def getEdgesBetween(self, firstLabel, secondLabel):
+        edges = []
+        if firstLabel not in self._vertexes:
+            return edges
+
+        for edge in self._vertexes[firstLabel].getEdges():
+            if edge.getOtherLabel(firstLabel) == secondLabel:
+                edges.append(edge)
+        return edges
+
+    # Midpoint [x, y] of edge.
+    def getEdgeMidpoint(self, edge):
+        firstLabel, secondLabel = edge.getLabels()
+        first = self._vertexes[firstLabel].getCoordinates()
+        second = self._vertexes[secondLabel].getCoordinates()
+        return [(first[0] + second[0]) / 2, (first[1] + second[1]) / 2]
+
+    # Point [x, y] at progress of the segment from startLabel to endLabel. Progress is limited to 0..1.
+    def getPointBetween(self, startLabel, endLabel, progress):
+        if progress < 0:
+            progress = 0.0
+        if progress > 1:
+            progress = 1.0
+
+        start = self._vertexes[startLabel].getCoordinates()
+        end = self._vertexes[endLabel].getCoordinates()
+        x = start[0] + (end[0] - start[0]) * progress
+        y = start[1] + (end[1] - start[1]) * progress
+        return [x, y]
 
     # Weight of the edge: "length", "resistance", "danger", "convoyWeight" (w(e) of a maze corridor)
     # or a transport of times ("feet", "motorcycle").

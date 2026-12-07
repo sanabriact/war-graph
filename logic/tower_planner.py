@@ -21,9 +21,6 @@ class TowerPlanner:
         self._watchedCorridors = {}           # candidate label -> list of GM edges it watches
         self._towerLabels = []                # chosen towers, in the order of the rounds
         self._coveredCorridors = set()        # GM edges watched by the chosen towers
-        self._rounds = []                     # one dictionary per round: label, score, coverage, treeTime
-        self._totalLength = 0.0               # length of every corridor of GM
-        self._totalCoverage = 0.0             # length of the corridors watched by the chosen towers
 
     def getElevatedGraph(self):
         return self._elevatedGraph
@@ -85,30 +82,10 @@ class TowerPlanner:
     def setCoveredCorridors(self, coveredCorridors):
         self._coveredCorridors = coveredCorridors
 
-    def getRounds(self):
-        return self._rounds
-
-    def setRounds(self, rounds):
-        self._rounds = rounds
-
-    def getTotalLength(self):
-        return self._totalLength
-
-    def setTotalLength(self, totalLength):
-        self._totalLength = totalLength
-
-    def getTotalCoverage(self):
-        return self._totalCoverage
-
-    def setTotalCoverage(self, totalCoverage):
-        self._totalCoverage = totalCoverage
-
     # Run the whole planning. Return "" if it worked, otherwise the error message.
     def plan(self):
         self._towerLabels = []
         self._coveredCorridors = set()
-        self._rounds = []
-        self._totalCoverage = 0.0
 
         self._baseLabel = self._findBase()
         if not self._baseLabel:
@@ -119,19 +96,15 @@ class TowerPlanner:
 
         # Every corridor of Gm once
         corridors = self._mazeGraph.getEdges()
-        self._totalLength = 0.0
-        for corridor in corridors:
-            self._totalLength += corridor.getLength()
-
         self._watchedCorridors = self._computeWatchedCorridors(corridors)
         self._chooseTowers()
         return ""
 
     def _findBase(self):
-        for vertex in self._elevatedGraph.getVertexes().values():
-            if vertex.getType() == "BASE":
-                return vertex.getLabel()
-        return ""
+        bases = self._elevatedGraph.getVertexesByType("BASE")
+        if not bases:
+            return ""
+        return bases[0].getLabel()
 
     # DT(B, p) for every vertex of TE: a walk of the tree from the base adding times on foot.
     def _computeTreeTimes(self):
@@ -155,13 +128,9 @@ class TowerPlanner:
     # Candidates are the vertexes of TE except the base (positions outside TE cannot be chosen).
     # A corridor is watched when the horizontal distance to its midpoint does not exceed RV.
     def _computeWatchedCorridors(self, corridors):
-        mazeVertexes = self._mazeGraph.getVertexes()
         midpoints = []
         for corridor in corridors:
-            firstLabel, secondLabel = corridor.getLabels()
-            first = mazeVertexes[firstLabel].getCoordinates()
-            second = mazeVertexes[secondLabel].getCoordinates()
-            midpoints.append(((first[0] + second[0]) / 2, (first[1] + second[1]) / 2))
+            midpoints.append(self._mazeGraph.getEdgeMidpoint(corridor))
 
         elevatedVertexes = self._elevatedGraph.getVertexes()
         watchedCorridors = {}
@@ -182,7 +151,6 @@ class TowerPlanner:
         while len(self._towerLabels) < self._maxTowers:
             bestLabel = ""
             bestScore = 0.0
-            bestCoverage = 0.0
             for label in candidates:
                 if label not in self._towerLabels:
                     coverage = self._pendingCoverage(label)
@@ -190,7 +158,6 @@ class TowerPlanner:
                     if self._isBetter(label, score, bestLabel, bestScore):
                         bestLabel = label
                         bestScore = score
-                        bestCoverage = coverage
 
             # The best candidate of this round adds no new coverage
             if not bestLabel:
@@ -199,13 +166,6 @@ class TowerPlanner:
             self._towerLabels.append(bestLabel)
             for corridor in self._watchedCorridors[bestLabel]:
                 self._coveredCorridors.add(corridor)
-            self._totalCoverage += bestCoverage
-            self._rounds.append({
-                "label": bestLabel,
-                "score": bestScore,
-                "coverage": bestCoverage,
-                "treeTime": self._treeTimes[bestLabel],
-            })
 
     # C(p): length of the corridors watched by label that no chosen tower covers yet.
     def _pendingCoverage(self, label):

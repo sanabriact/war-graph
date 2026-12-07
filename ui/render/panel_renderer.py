@@ -100,7 +100,7 @@ class PanelRenderer:
             message = ("Ningún punto medio de un corredor (punto blanco) está dentro del radio RV "
                        "de una posición alcanzable desde la base.")
             rows = self._wrapLines(self._smallFont, message, width - 2 * padding)
-            box = pygame.Rect(left, mapArea.top + 10, width, 40 + len(rows) * self._smallFont.get_linesize() + padding)
+            box = pygame.Rect(left, mapArea.top + 10, width, 40 + len(rows) * self._smallFont.getLineSize() + padding)
             self._drawCard(screen, box, (226, 84, 62))
             screen.circle((226, 84, 62), (box.left + padding + 9, box.top + padding + 10), 9)
             screen.blit(self._smallFont.render("!", True, (255, 255, 255)), (box.left + padding + 7, box.top + padding + 3))
@@ -109,7 +109,7 @@ class PanelRenderer:
             y = box.top + 40
             for row in rows:
                 screen.blit(self._smallFont.render(row, True, (224, 221, 215)), (box.left + padding, y))
-                y += self._smallFont.get_linesize()
+                y += self._smallFont.getLineSize()
             return
 
         # Legend of the map colours; the card is as wide as its content and centred on the map
@@ -140,7 +140,7 @@ class PanelRenderer:
                 screen.circle(color, (x + 9, y + 8), 2)
             surface = self._smallFont.render(description, True, (190, 186, 178))
             screen.blit(surface, (x + 24, y + 1))
-            x += 24 + surface.get_width() + 18
+            x += 24 + surface.getWidth() + 18
 
     # Rounded card with a soft shadow and a thin border of accent colour.
     def _drawCard(self, screen, box, accent):
@@ -161,7 +161,7 @@ class PanelRenderer:
         return pygame.Rect(x, y, 36, 30)
 
     def drawMessageBox(self, screen, message, top=500, topRight=False):
-        bounds = screen.get_rect()
+        bounds = screen.getRect()
         padding = 16
         maxWidth = min(600, bounds.width - 4 * padding)
         rows = []
@@ -173,7 +173,7 @@ class PanelRenderer:
         textWidth = 0
         for row in rows:
             textWidth = max(textWidth, self._textFont.size(row)[0])
-        lineHeight = self._textFont.get_linesize()
+        lineHeight = self._textFont.getLineSize()
         box = pygame.Rect(0, top, textWidth + 2 * padding, len(rows) * lineHeight + 2 * padding)
         if topRight:
             box.topright = (bounds.right - padding, bounds.top + padding)
@@ -183,7 +183,7 @@ class PanelRenderer:
         y = box.top + padding
         for row in rows:
             surface = self._textFont.render(row, True, (248, 237, 208))
-            screen.blit(surface, surface.get_rect(midtop=(box.centerx, y)))
+            screen.blit(surface, surface.getRect(midtop=(box.centerx, y)))
             y += lineHeight
 
     # Compact shop of the "deploy" phase: budget, one card per soldier kind, the inventory and
@@ -201,7 +201,7 @@ class PanelRenderer:
         screen.blit(self._icons["coin"], (x, 60))
         amount = self._titleFont.render(f"{money:g}", True, (246, 198, 98))
         screen.blit(amount, (x + 28, 59))
-        screen.blit(self._smallFont.render("disponibles", True, (246, 198, 98)), (x + 34 + amount.get_width(), 67))
+        screen.blit(self._smallFont.render("disponibles", True, (246, 198, 98)), (x + 34 + amount.getWidth(), 67))
         reserved = self._smallFont.render(f"Reservado: {resourceManager.getReservedMoney():g}", True, (150, 146, 140))
         screen.blit(reserved, (x, 86))
 
@@ -281,13 +281,11 @@ class PanelRenderer:
         x = panel.left + 16
         screen.blit(self._titleFont.render("Partida", True, (248, 237, 208)), (x, 20))
 
-        minutes = int(elapsedTime // 60)
-        seconds = int(elapsedTime % 60)
-        timeText = str(minutes).zfill(2) + ":" + str(seconds).zfill(2)
+        timeText = self.formatTime(elapsedTime)
         screen.blit(self._textFont.render("Tiempo: " + timeText, True, (246, 198, 98)), (x, 66))
 
-        oldClip = screen.get_clip()
-        screen.set_clip(panel)
+        oldClip = screen.getClip()
+        screen.setClip(panel)
         y = 108
         if convoyFormation is not None:
             y = self._drawConvoyCard(screen, pygame.Rect(x, 100, panel.width - 32, 112), convoyFormation) + 10
@@ -319,7 +317,7 @@ class PanelRenderer:
                 screen.blit(self._smallFont.render(text, True, (190, 210, 200)), (card.left + 36, rowY + 2))
             y += cardHeight + 8
 
-        screen.set_clip(oldClip)
+        screen.setClip(oldClip)
         if errorMessage:
             self._drawText(screen, panel, errorMessage, 640, (255, 152, 143), self._smallFont)
 
@@ -346,27 +344,40 @@ class PanelRenderer:
 
             # Live count, then the name of the kind in a dimmer colour
             countText = self._smallFont.render("x" + str(count), True, (255, 230, 220))
-            screen.blit(countText, countText.get_rect(midtop=(centerX, spriteBottom + 3)))
+            screen.blit(countText, countText.getRect(midtop=(centerX, spriteBottom + 3)))
             nameText = self._smallFont.render(kindNames[kind], True, (176, 160, 156))
-            screen.blit(nameText, nameText.get_rect(midtop=(centerX, spriteBottom + 19)))
+            screen.blit(nameText, nameText.getRect(midtop=(centerX, spriteBottom + 19)))
             index += 1
 
         # Resistance of the whole convoy: green, then yellow and red as it gets damaged
         bar = pygame.Rect(card.left + 8, card.bottom - 15, card.width - 16, 8)
-        fraction = 0
-        if formation["maxResistance"] > 0:
-            fraction = formation["resistance"] / formation["maxResistance"]
-        color = (120, 200, 90)
-        if fraction <= 0.25:
-            color = (226, 72, 60)
-        elif fraction <= 0.5:
-            color = (240, 190, 70)
+        fraction, color = self.getResistanceStyle(formation)
         screen.rect((30, 22, 24), bar, border_radius=4)
         filled = pygame.Rect(bar.left, bar.top, round(bar.width * fraction), bar.height)
         if filled.width > 0:
             screen.rect(color, filled, border_radius=4)
 
         return card.bottom
+
+    # (fraction, colour) of the resistance bar of the convoy: green, then yellow and red as it gets
+    # damaged. Shared by the card of the panel and the plate of the convoy on the map.
+    def getResistanceStyle(self, formation):
+        fraction = 0
+        if formation["maxResistance"] > 0:
+            fraction = formation["resistance"] / formation["maxResistance"]
+
+        color = (120, 200, 90)
+        if fraction <= 0.25:
+            color = (226, 72, 60)
+        elif fraction <= 0.5:
+            color = (240, 190, 70)
+        return fraction, color
+
+    # Seconds as "mm:ss", for the match panel and the result screen.
+    def formatTime(self, elapsedTime):
+        minutes = int(elapsedTime // 60)
+        seconds = int(elapsedTime % 60)
+        return str(minutes).zfill(2) + ":" + str(seconds).zfill(2)
 
     # Draw message wrapped to the width of the panel; return the y under the last line.
     def _drawText(self, screen, panel, message, y, color=(224, 221, 215), font=None):
@@ -376,7 +387,7 @@ class PanelRenderer:
         x = panel.left + 16
         for row in self._wrapLines(font, message, panel.right - x - 16):
             screen.blit(font.render(row, True, color), (x, y))
-            y += font.get_linesize()
+            y += font.getLineSize()
         return y
 
     # Split message into rows that fit in maxWidth pixels with font.

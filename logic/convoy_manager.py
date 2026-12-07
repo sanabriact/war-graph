@@ -142,7 +142,6 @@ class ConvoyManager:
             self._onExitReached(eventTime)
             return
 
-        self._checkRepositionRequests(eventTime)
         self._chooseNextCorridor(eventTime)
 
     # The match is lost when at least one live machine reaches the exit (section 11).
@@ -152,11 +151,6 @@ class ConvoyManager:
             self._exitReached = True
             self._exitTime = eventTime
             self._lastDecision = "El convoy llegó a la salida " + self._exitLabel + "."
-
-    # Cases 2 and 3 of the match loop go here (not implemented yet): they run each time the
-    # convoy reaches an intersection, before it chooses its next corridor.
-    def _checkRepositionRequests(self, eventTime):
-        return
 
     # Recompute every weight, search the best route to the exit and enter its first corridor.
     def _chooseNextCorridor(self, startTime):
@@ -184,7 +178,7 @@ class ConvoyManager:
             firstLabel, secondLabel = edge.getLabels()
             startPoint = vertexes[firstLabel].getCoordinates()
             endPoint = vertexes[secondLabel].getCoordinates()
-            middlePoint = [(startPoint[0] + endPoint[0]) / 2, (startPoint[1] + endPoint[1]) / 2]
+            middlePoint = self._mazeGraph.getEdgeMidpoint(edge)
 
             # Average damage rate of the three points, times the time spent in the corridor
             totalRate = self._damageRate(startPoint) + self._damageRate(middlePoint) + self._damageRate(endPoint)
@@ -406,37 +400,30 @@ class ConvoyManager:
     def getConvoyPosition(self, renderTime):
         convoy = self._convoy
         currentLabel = convoy.getCurrentVertex().getLabel()
-        startPoint = convoy.getCurrentVertex().getCoordinates()
         edge = convoy.getCurrentCorridor()
         if edge is None:
+            startPoint = convoy.getCurrentVertex().getCoordinates()
             return [startPoint[0], startPoint[1]]
-
-        nextLabel = edge.getOtherLabel(currentLabel)
-        endPoint = self._mazeGraph.getVertexes()[nextLabel].getCoordinates()
 
         progress = 1.0
         if convoy.getCorridorDuration() > 0:
             progress = (renderTime - convoy.getCorridorStartTime()) / convoy.getCorridorDuration()
-        if progress < 0:
-            progress = 0.0
-        if progress > 1:
-            progress = 1.0
 
-        x = startPoint[0] + (endPoint[0] - startPoint[0]) * progress
-        y = startPoint[1] + (endPoint[1] - startPoint[1]) * progress
-        return [x, y]
+        nextLabel = edge.getOtherLabel(currentLabel)
+        return self._mazeGraph.getPointBetween(currentLabel, nextLabel, progress)
 
     # Simple data for drawing the formation: live machines of each kind, current and maximum
     # resistance of the whole convoy, and whether it moves to the left (the sprites face that way).
     def getFormation(self):
-        counts = {"tank": 0, "truck": 0, "robot": 0}
-        resistance = 0
         maxResistance = 0
         for machine in self._convoy.getMachines():
             maxResistance += machine.getMaxResistance()
-            if machine.getResistance() > 0:
-                counts[machine.getKind()] += 1
-                resistance += machine.getResistance()
+
+        counts = {"tank": 0, "truck": 0, "robot": 0}
+        resistance = 0
+        for machine in self._convoy.getAliveMachines():
+            counts[machine.getKind()] += 1
+            resistance += machine.getResistance()
 
         # Direction of the current corridor; at a vertex, the direction of the last one
         currentVertex = self._convoy.getCurrentVertex()

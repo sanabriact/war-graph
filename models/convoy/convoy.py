@@ -51,39 +51,39 @@ class Convoy:
     def setRoute(self, route):
         self._route = route
 
-    # Number of machines that still have resistance.
-    def getAliveCount(self):
-        count = 0
+    # Machines that still have resistance, in their original order.
+    def getAliveMachines(self):
+        aliveMachines = []
         for machine in self._machines:
             if machine.getResistance() > 0:
-                count += 1
-        return count
+                aliveMachines.append(machine)
+        return aliveMachines
+
+    # Number of machines that still have resistance.
+    def getAliveCount(self):
+        return len(self.getAliveMachines())
 
     # Target of an infantry or sniper shot (section 5): the live machine with the lowest current
     # resistance, ties by id. None when every machine is destroyed.
     def chooseTarget(self):
         target = None
-        for machine in self._machines:
-            if machine.getResistance() > 0:
-                if target is None:
-                    target = machine
-                elif machine.getResistance() < target.getResistance():
-                    target = machine
-                elif (machine.getResistance() == target.getResistance()
-                        and machine.getMachineId() < target.getMachineId()):
-                    target = machine
+        for machine in self.getAliveMachines():
+            if target is None:
+                target = machine
+            elif machine.getResistance() < target.getResistance():
+                target = machine
+            elif (machine.getResistance() == target.getResistance()
+                    and machine.getMachineId() < target.getMachineId()):
+                target = machine
         return target
 
     # Machines that an attack of soldier reaches: every live machine for an artillery soldier
     # (they all share one position), otherwise the target of chooseTarget. [] when none is alive.
     def getTargets(self, soldier):
-        targets = []
         if soldier.getKind() == "artillery":
-            for machine in self._machines:
-                if machine.getResistance() > 0:
-                    targets.append(machine)
-            return targets
+            return self.getAliveMachines()
 
+        targets = []
         target = self.chooseTarget()
         if target is not None:
             targets.append(target)

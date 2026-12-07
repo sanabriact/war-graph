@@ -8,10 +8,10 @@ class RenderedText:
     def getSurface(self):
         return self._surface
 
-    def get_width(self):
+    def getWidth(self):
         return self._size[0]
 
-    def get_rect(self, **anchor):
+    def getRect(self, **anchor):
         rect = pygame.Rect((0, 0), self._size)
         for name, position in anchor.items():
             setattr(rect, name, position)

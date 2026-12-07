@@ -24,15 +24,11 @@ class EventManager:
         self._nextSequence = nextSequence
 
     def schedule(self, time, priority, eventType, data):
-        # Create an event, store it and return it so it can be cancelled later.
+        # Create an event, store it and return it.
         event = Event(time, priority, self._nextSequence, eventType, data)
         self._nextSequence += 1
         self._eventQueue.queue(event, priority=(time, priority, event.getSequence()))
         return event
-
-    def cancel(self, event):
-        # Lazy cancellation: the event stays in the heap and is skipped when popped.
-        event.setCancelled(True)
 
     def popNextDue(self, currentTime):
         # Remove and return the earliest non-cancelled event with time <= currentTime, or None.
@@ -43,6 +39,3 @@ class EventManager:
             if not event.getCancelled():
                 return event
         return None
-
-    def hasPendingEvents(self):
-        return not self._eventQueue.isEmpty()

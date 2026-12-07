@@ -11,7 +11,7 @@ class LayoutFont:
         width, height = self._font.size(text)
         return round(width / self._scale), round(height / self._scale)
 
-    def get_linesize(self):
+    def getLineSize(self):
         return round(self._font.get_linesize() / self._scale)
 
     def render(self, text, antialias, color, background=None):

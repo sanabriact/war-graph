@@ -79,9 +79,8 @@ class AIOrchestrator:
     # Read the scenario JSON schema from schemaPath the first time and keep it
     def loadSchema(self):
         if self._schema is None:
-            with open(self._schemaPath, "r", encoding="utf-8") as file:
-                self._schema = file.read()
-                
+            self._schema = Persistence.readFile(self._schemaPath)
+
         return self._schema
 
     # Build and return the user prompt sent to the model.

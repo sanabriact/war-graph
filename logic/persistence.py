@@ -211,12 +211,12 @@ class Persistence:
                 if not Persistence._isNumber(watchRadius) or not isfinite(watchRadius) or watchRadius <= 0:
                     return graphType + ": el \"watch_radius\" de \"" + label + "\" debe ser un número mayor que 0."
 
-        # MAZE: one IN, one OUT, the rest NORMAL. ELEVATED: one BASE, the rest NORMAL.
+        # MAZE: one IN and one OUT. ELEVATED: one BASE and typed positions.
         if graphType == "MAZE":
             allowedTypes = ["IN", "OUT", "NORMAL"]
             uniqueTypes = ["IN", "OUT"]
         else:
-            allowedTypes = ["BASE", "NORMAL"]
+            allowedTypes = ["BASE", "NORMAL", "CANDIDATE", "TRANSIT", "HELIPORT"]
             uniqueTypes = ["BASE"]
 
         for vertexType in typeCount:
@@ -272,27 +272,33 @@ class Persistence:
                 if graphType == "MAZE" and {edge["node1"], edge["node2"]} == {entryLabel, exitLabel}:
                     return "MAZE: no puede haber una arista directa entre la entrada (IN) y la salida (OUT)."
 
-            # Every graph must be connected: from any vertex all the others can be reached
-            if not Persistence._isConnected(labelsByGraph[graphType], edgesList):
-                return graphType + ": el grafo debe ser conexo; desde cualquier vértice se debe poder llegar a todos los demás."
+            # MAZE retains full connectivity; ELEVATED may contain isolated components.
+            if graphType == "MAZE" and not Persistence._isConnected(labelsByGraph[graphType], edgesList):
+                return graphType + ": el laberinto debe ser conexo y conservar una ruta entre IN y OUT."
         return ""
 
-    # Build a Graph with only the labels and the edges of the scenario and check it is connected.
-    # The weights do not matter here, so the edges are created without them.
+    # Build a temporary unweighted Graph and check its connectivity.
     @staticmethod
     def _isConnected(labels, edgesList):
         graph = Graph("check")
+        vertexId = 0
         for label in labels:
-            graph.insertVertex(Vertex(id=0, label=label, coordinates=[0, 0], type="NORMAL"))
+            graph.insertVertex(Vertex(id=vertexId, label=label, coordinates=[1, 1], type="NORMAL"))
+            vertexId += 1
 
         for edge in edgesList:
-            graph.insertEdge(Edge(labels=(edge["node1"], edge["node2"]), resistance=None, times={}, length=0))
+            graph.insertEdge(Edge(
+                labels=(edge["node1"], edge["node2"]),
+                resistance=None,
+                times={},
+                length=1,
+                edgeType="path",
+            ))
 
         return graph.isConnected()
 
     # One edge: both nodes are labels of its graph. The graph is undirected.
-    # MAZE corridor: length and velocity greater than 0, without resistance or times.
-    # ELEVATED bridge: times is feet then motorcycle, and resistance and length are greater than 0.
+    # MAZE corridor: length and velocity. ELEVATED: path or bridge with optional ground times.
     @staticmethod
     def _validateEdge(edge, graphType, labels):
         if not isinstance(edge, dict) or "node1" not in edge or "node2" not in edge:
@@ -305,7 +311,7 @@ class Persistence:
         edgeName = graphType + ": en la arista " + edge["node1"] + " - " + edge["node2"]
 
         if graphType == "MAZE":
-            for key in ("resistance", "times"):
+            for key in ("resistance", "times", "edge_type"):
                 if key in edge:
                     return edgeName + ", los corredores del laberinto no tienen \"" + key + "\"."
 
@@ -315,23 +321,32 @@ class Persistence:
                     return edgeName + ", \"" + key + "\" debe ser un número mayor que 0."
             return ""
 
-        times = edge.get("times")
-        if (not isinstance(times, list) or len(times) != 2
-                or not isinstance(times[0], dict) or list(times[0].keys()) != ["feet"]
-                or not isinstance(times[1], dict) or list(times[1].keys()) != ["motorcycle"]):
-            return edgeName + ", \"times\" debe ser [{\"feet\": número}, {\"motorcycle\": número}]."
-
-        # The times are weights of Dijkstra: a negative one would make it fail
-        for transport, value in (("feet", times[0]["feet"]), ("motorcycle", times[1]["motorcycle"])):
-            if not Persistence._isNumber(value) or not isfinite(value) or value <= 0:
-                return edgeName + ", el tiempo \"" + transport + "\" debe ser un número mayor que 0."
-
         length = edge.get("length")
         if not Persistence._isNumber(length) or not isfinite(length) or length <= 0:
             return edgeName + ", \"length\" debe ser un número mayor que 0."
 
-        # The statement asks for whole, positive bridge resistances (section 3)
-        resistance = edge.get("resistance")
-        if type(resistance) is not int or resistance <= 0:
-            return edgeName + ", \"resistance\" debe ser un entero mayor que 0."
+        times = edge.get("times", [])
+        if not isinstance(times, list):
+            return edgeName + ", \"times\" debe ser una lista de medios terrestres permitidos."
+
+        seenTransports = set()
+        for item in times:
+            if not isinstance(item, dict) or len(item) != 1:
+                return edgeName + ", cada tiempo debe indicar un único medio terrestre."
+            transport = next(iter(item))
+            if transport not in ("feet", "motorcycle") or transport in seenTransports:
+                return edgeName + ", \"times\" solo puede incluir una vez \"feet\" o \"motorcycle\"."
+            seenTransports.add(transport)
+            value = item[transport]
+            if not Persistence._isNumber(value) or not isfinite(value) or value <= 0:
+                return edgeName + ", el tiempo \"" + transport + "\" debe ser un número mayor que 0."
+
+        if "velocity" in edge:
+            return edgeName + ", los caminos y puentes elevados no tienen \"velocity\"."
+
+        # A resistance identifies a bridge; without it the connection is an elevated path.
+        if "resistance" in edge:
+            resistance = edge["resistance"]
+            if type(resistance) is not int or resistance <= 0:
+                return edgeName + ", \"resistance\" debe ser un entero mayor que 0."
         return ""

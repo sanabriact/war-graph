@@ -1,4 +1,4 @@
-from math import dist
+from math import dist, isclose
 
 
 # Tower planning (section 4 of the statement). It never imports pygame.
@@ -125,7 +125,7 @@ class TowerPlanner:
                     pending.append(neighbourLabel)
         return treeTimes
 
-    # Candidates are the vertexes of TE except the base (positions outside TE cannot be chosen).
+    # Only NORMAL and CANDIDATE vertexes of the base component can become towers.
     # A corridor is watched when the horizontal distance to its midpoint does not exceed RV.
     def _computeWatchedCorridors(self, corridors):
         midpoints = []
@@ -135,7 +135,8 @@ class TowerPlanner:
         elevatedVertexes = self._elevatedGraph.getVertexes()
         watchedCorridors = {}
         for label in self._treeTimes:
-            if label != self._baseLabel:
+            vertexType = elevatedVertexes[label].getType()
+            if label != self._baseLabel and vertexType in ("NORMAL", "CANDIDATE"):
                 vertex = elevatedVertexes[label]
                 watched = []
                 for position in range(len(corridors)):
@@ -175,7 +176,7 @@ class TowerPlanner:
                 coverage += corridor.getLength()
         return coverage
 
-    # Only a positive score can win; ties go to the lower DT(B, p) and then to the smaller label.
+    # Scores within 1e-9 are treated as equal; ties go to lower DT(B, p), then the smaller label.
     def _isBetter(self, label, score, bestLabel, bestScore):
         if score <= 0:
             return False
@@ -183,7 +184,7 @@ class TowerPlanner:
         if not bestLabel:
             return True
 
-        if score != bestScore:
+        if not isclose(score, bestScore, rel_tol=1e-9, abs_tol=1e-9):
             return score > bestScore
 
         if self._treeTimes[label] != self._treeTimes[bestLabel]:

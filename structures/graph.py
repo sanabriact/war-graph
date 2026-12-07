@@ -1,3 +1,5 @@
+from math import isfinite
+
 from structures.queue import Queue
 
 # Undirected weighted graph (MAZE or ELEVATED). Vertexes are kept by label and
@@ -22,16 +24,89 @@ class Graph:
     # Add a vertex. Its label must be unique inside the graph.
     def insertVertex(self, vertex):
         label = vertex.getLabel()
+        vertexId = vertex.getId()
+        coordinates = vertex.getCoordinates()
+        vertexType = vertex.getType()
+
+        if not isinstance(label, str) or not label:
+            raise ValueError("A vertex label must be a non-empty string")
+        if (not isinstance(vertexId, (int, float)) or isinstance(vertexId, bool)
+                or not isfinite(vertexId) or vertexId < 0):
+            raise ValueError("A vertex id must be a non-negative finite number")
         if label in self._vertexes and self._vertexes[label] is not vertex:
             raise ValueError("A vertex with this label already exists")
+
+        for existing in self._vertexes.values():
+            if existing is not vertex and existing.getId() == vertexId:
+                raise ValueError("A vertex with this id already exists in the graph")
+
+        if not isinstance(coordinates, (list, tuple)) or len(coordinates) != 2:
+            raise ValueError("A vertex must have two positive finite coordinates")
+        for coordinate in coordinates:
+            if (not isinstance(coordinate, (int, float)) or isinstance(coordinate, bool)
+                    or not isfinite(coordinate) or coordinate <= 0):
+                raise ValueError("A vertex must have two positive finite coordinates")
+
+        allowedTypes = None
+        if self._id == "MAZE":
+            allowedTypes = ("IN", "OUT", "NORMAL")
+        elif self._id == "ELEVATED":
+            allowedTypes = ("BASE", "NORMAL", "CANDIDATE", "TRANSIT", "HELIPORT", "TOWER")
+        if allowedTypes is not None and vertexType not in allowedTypes:
+            raise ValueError("Vertex type is not valid for this graph")
+
         self._vertexes[label] = vertex
         return vertex
 
     # Connect an edge to its two endpoints, which must already be in the graph.
     def insertEdge(self, edge):
         labels = edge.getLabels()
-        if len(labels) != 2 or labels[0] not in self._vertexes or labels[1] not in self._vertexes:
+        if (len(labels) != 2 or not isinstance(labels[0], str) or not labels[0]
+                or not isinstance(labels[1], str) or not labels[1]
+                or labels[0] not in self._vertexes or labels[1] not in self._vertexes):
             raise ValueError("Both edge endpoints must already exist in the graph")
+
+        edgeType = edge.getType()
+        if edgeType not in ("bridge", "path", "corridor"):
+            raise ValueError("Unknown edge type")
+        if self._id == "MAZE" and edgeType != "corridor":
+            raise ValueError("Maze edges must be corridors")
+        if self._id == "ELEVATED" and edgeType == "corridor":
+            raise ValueError("Maze corridors cannot belong to the elevated graph")
+
+        if not isinstance(edge.getLength(), (int, float)) or isinstance(edge.getLength(), bool):
+            raise ValueError("Edge length must be a positive finite number")
+        if not isfinite(edge.getLength()) or edge.getLength() <= 0:
+            raise ValueError("Edge length must be a positive finite number")
+
+        times = edge.getTimes()
+        if not isinstance(times, dict):
+            raise ValueError("Edge times must be a dictionary")
+        for transport, travelTime in times.items():
+            if transport not in ("feet", "motorcycle"):
+                raise ValueError("Unknown ground transport")
+            if (not isinstance(travelTime, (int, float)) or isinstance(travelTime, bool)
+                    or not isfinite(travelTime) or travelTime <= 0):
+                raise ValueError("Permitted transport times must be positive finite numbers")
+
+        resistance = edge.getResistance()
+        if edgeType == "bridge":
+            if type(resistance) is not int or resistance <= 0:
+                raise ValueError("Bridge resistance must be a positive integer")
+            if edge.getMaxResistance() != resistance:
+                raise ValueError("Bridge maximum resistance must match its initial resistance")
+        elif resistance is not None or edge.getMaxResistance() is not None:
+            raise ValueError("Only bridges can have resistance")
+
+        if edgeType == "corridor":
+            velocity = edge.getVelocity()
+            if (times or not isinstance(velocity, (int, float)) or isinstance(velocity, bool)
+                    or not isfinite(velocity) or velocity <= 0):
+                raise ValueError("Maze corridors need a positive velocity and no transport times")
+        elif edge.getVelocity() != 0:
+            raise ValueError("Only maze corridors can have a velocity")
+
+        edge._attachToGraph(self)
         for label in set(labels):   # a self-loop is stored only once
             edges = self._vertexes[label].getEdges()
             if edge not in edges:
@@ -109,12 +184,13 @@ class Graph:
                         nextLabel = edge.getOtherLabel(currentLabel)
                         if nextLabel not in visited:
                             edgeWeight = self._getEdgeWeight(edge, weightKey)
-                            if edgeWeight < 0:
-                                raise ValueError("Dijkstra requires non-negative edge weights")
-                            candidateDistance = currentDistance + edgeWeight
-                            if candidateDistance < distances[nextLabel][1]:
-                                distances[nextLabel] = (currentLabel, candidateDistance)
-                                pending.queue(nextLabel, priority=candidateDistance)
+                            if edgeWeight is not None:
+                                if edgeWeight < 0:
+                                    raise ValueError("Dijkstra requires non-negative edge weights")
+                                candidateDistance = currentDistance + edgeWeight
+                                if candidateDistance < distances[nextLabel][1]:
+                                    distances[nextLabel] = (currentLabel, candidateDistance)
+                                    pending.queue(nextLabel, priority=candidateDistance)
 
         if endLabel is None:
             return distances, []
@@ -139,7 +215,8 @@ class Graph:
                 nextLabel = edge.getOtherLabel(label)
                 if nextLabel not in visited:
                     weight = self._getEdgeWeight(edge, weightKey)
-                    frontier.queue((nextLabel, edge), priority=(weight, nextLabel, label))
+                    if weight is not None:
+                        frontier.queue((nextLabel, edge), priority=(weight, nextLabel, label))
 
     # Every edge of the graph once: each edge is shared by its two endpoints.
     def getEdges(self):
@@ -205,4 +282,6 @@ class Graph:
         times = edge.getTimes()
         if weightKey in times:
             return times[weightKey]
+        if weightKey in ("feet", "motorcycle"):
+            return None
         raise ValueError("Unknown edge weight: " + str(weightKey))

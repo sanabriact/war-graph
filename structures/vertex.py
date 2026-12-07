@@ -11,9 +11,6 @@ class Vertex:
     def getId(self):
         return self._id
 
-    def setId(self, id):
-        self._id = id
-
     def getLabel(self):
         return self._label
 

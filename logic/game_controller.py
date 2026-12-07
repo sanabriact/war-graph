@@ -407,12 +407,22 @@ class GameController:
                     corridor = Edge(labels, resistance=None, times={}, length=link["length"], velocity=link["velocity"])
                     graph.insertEdge(corridor)
                 else:
-                    # Elevated bridge: resistance, times on foot and by motorcycle, and length
                     times = {}
-                    for item in link["times"]:
+                    for item in link.get("times", []):
                         times.update(item)
 
-                    graph.insertEdge(Edge(labels, link["resistance"], times, link["length"]))
+                    resistance = link.get("resistance")
+                    edgeType = "path"
+                    if resistance is not None:
+                        edgeType = "bridge"
+
+                    graph.insertEdge(Edge(
+                        labels,
+                        resistance,
+                        times,
+                        link["length"],
+                        edgeType=edgeType,
+                    ))
 
     # The UI supplies drawing functions; all graphics objects stay in ui/.
     # drawGraph(graph, highlighted) also receives the edges to highlight: the watched
@@ -487,14 +497,13 @@ class GameController:
         updates = []
         for edge in vertex.getEdges():
             otherLabel = edge.getOtherLabel(label)
-            if otherLabel == label:
-                continue  # A scenario may contain a self-loop with an explicit length.
-            length = dist(coordinates, nodes[otherLabel].getCoordinates())
-            if not isfinite(length) or length <= 0:
-                self._errorMessage = "Dos nodos conectados deben tener una distancia positiva y finita."
-                return False
-            if edge in self._editorEdges:
-                updates.append((edge, length))
+            if otherLabel != label:
+                length = dist(coordinates, nodes[otherLabel].getCoordinates())
+                if not isfinite(length) or length <= 0:
+                    self._errorMessage = "Dos nodos conectados deben tener una distancia positiva y finita."
+                    return False
+                if edge in self._editorEdges:
+                    updates.append((edge, length))
 
         # Commit only after every incident edge has been checked.
         vertex.setCoordinates(list(coordinates))
@@ -623,14 +632,15 @@ class GameController:
             self._errorMessage = "Marca un nodo IN y otro OUT en el laberinto antes de finalizar."
             return False
 
+        bases = self._graph["ELEVATED"].getVertexesByType("BASE")
+        if len(bases) != 1:
+            self._errorMessage = "El grafo elevado debe tener exactamente una base (BASE)."
+            return False
+
         # Both graphs must be connected before buying soldiers. A connected maze also
         # guarantees the path between the entry and the exit (statement, section 3).
         if not self._graph["MAZE"].isConnected():
             self._errorMessage = "El laberinto (Gm) debe ser conexo: desde cualquier nodo se debe poder llegar a todos los demás."
-            return False
-
-        if not self._graph["ELEVATED"].isConnected():
-            self._errorMessage = "El grafo elevado (Ge) debe ser conexo: desde cualquier nodo se debe poder llegar a todos los demás."
             return False
 
         planner = TowerPlanner(

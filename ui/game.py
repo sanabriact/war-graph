@@ -41,6 +41,8 @@ class Game:
         self._helicopterInfoY = 0
         self._startMatchButtonY = 0
         self._selectedSoldiers = []
+        self._selectedTowerSoldiers = []
+        self._selectedSourceTower = None
         self._selectedTower = None
         self._dragStart = None
         self._lastNodeClick = None
@@ -50,12 +52,8 @@ class Game:
         self._edgeEndpoints = None
         self._edgeInputs = [
             NumberInput("resistance", "Resistencia", (0, 0, 150, 40), allowDecimals=False),
-            NumberInput("feet", "Tiempo a pie (s)", (0, 0, 150, 40), allowDecimals=True),
-            NumberInput("motorcycle", "Tiempo en moto (s)", (0, 0, 150, 40), allowDecimals=True),
         ]
         self._edgeType = "bridge"
-        self._edgeFeet = True
-        self._edgeMotorcycle = True
         self._buttons = {}
         self._fileSelector = FileSelector("Seleccionar escenario JSON", [("JSON", "*.json")]) # File explorer for the "Cargar desde JSON" button
 
@@ -99,9 +97,7 @@ class Game:
         for field, layout in zip(self._settingsInputs, self._createSettingsInputs()):
             field.setRect(layout.getRect())
         dialog = self._edgeDialogRect()
-        self._edgeInputs[0].setRect((dialog.centerx, dialog.y + 165, 150, 40))
-        self._edgeInputs[1].setRect((dialog.centerx, dialog.y + 225, 150, 40))
-        self._edgeInputs[2].setRect((dialog.centerx, dialog.y + 285, 150, 40))
+        self._edgeInputs[0].setRect((dialog.centerx, dialog.y + 150, 150, 40))
 
     # Map on the left of the window; the side panel takes the last 280 units.
     def _mapAreaRect(self):
@@ -251,7 +247,7 @@ class Game:
         self._fileSelector = fileSelector
 
     def _edgeDialogRect(self):
-        dialog = pygame.Rect(0, 0, 520, 460)
+        dialog = pygame.Rect(0, 0, 520, 340)
         dialog.center = self._mapRenderer.getMapArea().center
         return dialog
 
@@ -299,8 +295,6 @@ class Game:
             "edge": [
                 Button("edgeBridge", "Puente", (dialog.left + 25, dialog.y + 65, 140, 42)),
                 Button("edgePath", "Camino", (dialog.left + 175, dialog.y + 65, 140, 42)),
-                Button("edgeFeet", "A pie: sí", (dialog.left + 25, dialog.y + 115, 200, 38)),
-                Button("edgeMotorcycle", "Moto: sí", (dialog.left + 245, dialog.y + 115, 200, 38)),
                 Button("back", "Cancelar", (dialog.centerx - 170, dialog.bottom - 58, 160, 44)),
                 Button("saveEdge", "Guardar", (dialog.centerx + 10, dialog.bottom - 58, 160, 44)),
             ],
@@ -322,11 +316,13 @@ class Game:
             NumberInput("config_helicopter_uses", "Usos del helicóptero (hn)", (leftX, 300, width, height), allowDecimals=False),
             NumberInput("config_evading_damage_time", "Penalización por daño (alpha)", (leftX, 350, width, height), True),
             NumberInput("config_bridges_reconstruction_time", "Reconstrucción de puentes (tp)", (leftX, 400, width, height), True),
+            NumberInput("config_feet_speed", "Velocidad a pie GE (m/s)", (leftX, 450, width, height), True),
+            NumberInput("config_motorcycle_speed", "Velocidad moto GE (m/s)", (leftX, 500, width, height), True),
             NumberInput("config_budget", "Presupuesto inicial", (rightX, 200, width, height), allowDecimals=False),
             NumberInput("config_beta", "Factor de altura (beta)", (rightX, 250, width, height), allowDecimals=True),
             NumberInput("config_helicopter_cost", "Costo por vuelo", (rightX, 300, width, height), allowDecimals=False),
             NumberInput("config_helicopter_speed", "Velocidad helicóptero (m/s)", (rightX, 350, width, height), allowDecimals=True),
-            NumberInput("convoy_tanks", "Tanques", (rightX, 420, width, height), allowDecimals=False),
+            NumberInput("convoy_tanks", "Tanques (total ≤ 3000)", (rightX, 420, width, height), allowDecimals=False),
             NumberInput("convoy_trucks", "Camiones", (rightX, 470, width, height), allowDecimals=False),
             NumberInput("convoy_robots", "Robots", (rightX, 520, width, height), allowDecimals=False),
         ]
@@ -343,6 +339,7 @@ class Game:
                     self._fps) / 1000.0   # Seconds since last frame
                 self._handleInput()
                 self._orchestrator.update(realDelta)
+                self._clearUnavailableTowerSelection()
                 if self._currentScreen == "loading" and not self._orchestrator.isLoading():
                     if self._orchestrator.getErrorMessage():
                         self._currentScreen = self._loadingErrorScreen
@@ -411,7 +408,8 @@ class Game:
             elif phase in ("deploy", "playing") and button.id in shopButtons:
                 visible.append(button)
             elif phase in ("deploy", "playing") and button.id in orderButtons:
-                visible.append(button)
+                if button.id != "orderHelicopter" or not self._selectedTowerSoldiers:
+                    visible.append(button)
             elif phase == "deploy" and button.id == "startMatch":
                 visible.append(button)
             elif phase in ("deploy", "playing") and button.id == "sellSoldiers":
@@ -422,6 +420,30 @@ class Game:
         self._dragStart = None
         self._lastNodeClick = None
         self._movePreview = None
+
+    # Drop selections for soldiers that a manual or automatic operation moved out of their tower.
+    def _clearUnavailableTowerSelection(self):
+        if not self._selectedTowerSoldiers:
+            return
+
+        deploymentManager = self._orchestrator.getDeploymentManager()
+        source = None
+        if deploymentManager is not None:
+            source = deploymentManager.findTower(self._selectedSourceTower)
+        if source is None:
+            self._selectedTowerSoldiers = []
+            self._selectedSourceTower = None
+            self._selectedTower = None
+            return
+
+        remaining = []
+        for soldier in self._selectedTowerSoldiers:
+            if soldier in source.getSoldiers():
+                remaining.append(soldier)
+        self._selectedTowerSoldiers = remaining
+        if not remaining:
+            self._selectedSourceTower = None
+            self._selectedTower = None
 
     def _handleMapInput(self, event):
         if self._orchestrator.getPhase() == "playing":
@@ -443,6 +465,17 @@ class Game:
         renderer = self._mapRenderer
         graph = self._orchestrator.getGraph()[mode]
         scale = renderer.getScale(self._orchestrator.getScenario())
+
+        if event.type == pygame.KEYDOWN and event.key == pygame.K_r:
+            label = renderer.findVertex(graph, self._pixelTraductor.toLayout(pygame.mouse.get_pos()), scale)
+            if label is not None and self._orchestrator.removeMapVertex(label):
+                self._resetMapGesture()
+                self._edgeEndpoints = None
+                self._selectedSoldiers = []
+                self._selectedTowerSoldiers = []
+                self._selectedSourceTower = None
+                self._selectedTower = None
+            return
 
         if self._movePreview is not None:
             self._handleVertexMove(event, scale)
@@ -528,6 +561,28 @@ class Game:
         scale = renderer.getScale(self._orchestrator.getScenario())
         if mapArea.collidepoint(event.pos):
             elevatedGraph = self._orchestrator.getGraph()["ELEVATED"]
+            soldierSelection = renderer.findTowerSoldier(
+                self._orchestrator.getTowers(), elevatedGraph, event.pos, scale,
+                self._panelRenderer.getIcons()["tower"], self._panelRenderer.getTinyIcons(),
+            )
+            if soldierSelection is not None:
+                sourceTower, soldier = soldierSelection
+                if self._selectedSourceTower is None or self._selectedSourceTower == sourceTower.getVertexLabel():
+                    self._selectedSourceTower = sourceTower.getVertexLabel()
+                    if soldier in self._selectedTowerSoldiers:
+                        self._selectedTowerSoldiers.remove(soldier)
+                        if not self._selectedTowerSoldiers:
+                            self._selectedSourceTower = None
+                    else:
+                        self._selectedTowerSoldiers.append(soldier)
+                else:
+                    self._selectedSourceTower = sourceTower.getVertexLabel()
+                    self._selectedTowerSoldiers = [soldier]
+                self._selectedSoldiers = []
+                self._selectedTower = None
+                self._orchestrator.setErrorMessage("")
+                return
+
             towerLabel = renderer.findVertex(elevatedGraph, event.pos, scale)
             if towerLabel is not None:
                 vertex = elevatedGraph.getVertexes()[towerLabel]
@@ -549,6 +604,8 @@ class Game:
                     self._selectedSoldiers.remove(index)
                 else:
                     self._selectedSoldiers.append(index)
+                self._selectedTowerSoldiers = []
+                self._selectedSourceTower = None
                 break
 
     # Open the dialog of an elevated bridge, which asks for its resistance.
@@ -557,26 +614,12 @@ class Game:
         existing = self._orchestrator.getMapEdge(origin, destination)
         text = ""
         self._edgeType = "bridge"
-        self._edgeFeet = True
-        self._edgeMotorcycle = True
-        times = {}
         if existing is not None:
             self._edgeType = existing.getType()
             if existing.getType() == "bridge":
                 text = str(existing.getResistance())
-            times = existing.getTimes()
-            self._edgeFeet = "feet" in times
-            self._edgeMotorcycle = "motorcycle" in times
 
         self._edgeInputs[0].setText(text)
-        self._edgeInputs[1].setText(str(times.get("feet", "")))
-        self._edgeInputs[2].setText(str(times.get("motorcycle", "")))
-        self._buttons["edge"][2].name = "A pie: sí"
-        self._buttons["edge"][3].name = "Moto: sí"
-        if not self._edgeFeet:
-            self._buttons["edge"][2].name = "A pie: no"
-        if not self._edgeMotorcycle:
-            self._buttons["edge"][3].name = "Moto: no"
         self._edgeInputs[0].setActive(True)
         self._orchestrator.setErrorMessage("")
         self._currentScreen = "edge"
@@ -618,6 +661,8 @@ class Game:
                 # A new deployment starts without the selection of a previous game
                 if self._orchestrator.finishMap():
                     self._selectedSoldiers = []
+                    self._selectedTowerSoldiers = []
+                    self._selectedSourceTower = None
                     self._selectedTower = None
             elif buttonId == "editMaze":
                 self._orchestrator.selectLayer("MAZE")
@@ -638,14 +683,26 @@ class Game:
                     self._selectedSoldiers = []
                     self._selectedTower = None
             elif buttonId in orderTransports:
-                if self._orchestrator.orderTransport(
-                        self._selectedSoldiers, self._selectedTower, orderTransports[buttonId]):
+                moved = False
+                if self._selectedTowerSoldiers:
+                    moved = self._orchestrator.moveTowerSoldiers(
+                        self._selectedTowerSoldiers, self._selectedSourceTower, self._selectedTower,
+                        orderTransports[buttonId],
+                    )
+                elif self._selectedSoldiers:
+                    moved = self._orchestrator.orderTransport(
+                        self._selectedSoldiers, self._selectedTower, orderTransports[buttonId])
+                if moved:
                     self._selectedSoldiers = []
+                    self._selectedTowerSoldiers = []
+                    self._selectedSourceTower = None
                     self._selectedTower = None
             elif buttonId == "startMatch":
                 if self._orchestrator.startMatch():
                     self._showLoading("Cargando convoy")
                     self._selectedSoldiers = []
+                    self._selectedTowerSoldiers = []
+                    self._selectedSourceTower = None
                     self._selectedTower = None
 
         elif self._currentScreen == "edge":
@@ -653,30 +710,13 @@ class Game:
                 self._edgeType = "bridge"
             elif buttonId == "edgePath":
                 self._edgeType = "path"
-            elif buttonId == "edgeFeet":
-                self._edgeFeet = not self._edgeFeet
-                label = "A pie: no"
-                if self._edgeFeet:
-                    label = "A pie: sí"
-                self._buttons["edge"][2].name = label
-            elif buttonId == "edgeMotorcycle":
-                self._edgeMotorcycle = not self._edgeMotorcycle
-                label = "Moto: no"
-                if self._edgeMotorcycle:
-                    label = "Moto: sí"
-                self._buttons["edge"][3].name = label
             elif buttonId == "saveEdge":
                 origin, destination = self._edgeEndpoints
                 value = self._edgeInputs[0].toNumber()
-                times = {}
-                if self._edgeFeet:
-                    times["feet"] = self._edgeInputs[1].toNumber()
-                if self._edgeMotorcycle:
-                    times["motorcycle"] = self._edgeInputs[2].toNumber()
                 if self._edgeType == "path":
                     value = None
                 if self._orchestrator.saveMapEdge(origin, destination, value=value,
-                                                  edgeType=self._edgeType, times=times):
+                                                  edgeType=self._edgeType):
                     self._edgeEndpoints = None
                     self._orchestrator.setErrorMessage("")
                     self._currentScreen = "game"
@@ -812,10 +852,6 @@ class Game:
         self._pixelTraductor.blit(title, title.getRect(center=(dialog.centerx, dialog.y + 36)))
         if self._edgeType == "bridge":
             self._drawNumberInput(self._edgeInputs[0])
-        if self._edgeFeet:
-            self._drawNumberInput(self._edgeInputs[1])
-        if self._edgeMotorcycle:
-            self._drawNumberInput(self._edgeInputs[2])
 
         error = self._orchestrator.getErrorMessage()
         if error:
@@ -852,6 +888,7 @@ class Game:
             convoyCoordinates=convoyPosition,
             shots=shots,
             selectedTower=self._selectedTower,
+            selectedSoldiers=self._selectedTowerSoldiers,
         )
 
         travellers = self._orchestrator.getTravellers()
@@ -907,6 +944,8 @@ class Game:
                 deploymentManager=self._orchestrator.getDeploymentManager(),
                 helicopterInfoY=self._helicopterInfoY,
                 matchTime=self._orchestrator.getElapsedMatchTime(),
+                selectedTowerSoldiers=self._selectedTowerSoldiers,
+                selectedSourceTower=self._selectedSourceTower,
             )
         elif self._orchestrator.getPhase() == "finished":
             self._panelRenderer.drawMatch(
@@ -927,6 +966,8 @@ class Game:
                 selectedSoldiers=self._selectedSoldiers, selectedTower=self._selectedTower,
                 deploymentManager=self._orchestrator.getDeploymentManager(),
                 helicopterInfoY=self._helicopterInfoY,
+                selectedTowerSoldiers=self._selectedTowerSoldiers,
+                selectedSourceTower=self._selectedSourceTower,
             )
 
     def _drawTitle(self, text):

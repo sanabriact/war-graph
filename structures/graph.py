@@ -58,6 +58,22 @@ class Graph:
         self._vertexes[label] = vertex
         return vertex
 
+    # Remove a vertex and its shared edges from every remaining endpoint.
+    def removeVertex(self, label):
+        if label not in self._vertexes:
+            return None
+
+        vertex = self._vertexes[label]
+        for edge in vertex.getEdges():
+            otherLabel = edge.getOtherLabel(label)
+            if otherLabel != label and otherLabel in self._vertexes:
+                otherEdges = self._vertexes[otherLabel].getEdges()
+                if edge in otherEdges:
+                    otherEdges.remove(edge)
+
+        del self._vertexes[label]
+        return vertex
+
     # Connect an edge to its two endpoints, which must already be in the graph.
     def insertEdge(self, edge):
         labels = edge.getLabels()

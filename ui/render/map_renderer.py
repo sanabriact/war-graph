@@ -196,9 +196,11 @@ class MapRenderer:
     # convoy (silhouettes for reserved places) and the occupancy n/3. A soldier that has just fired
     # shows the flash of its weapon and a small recoil.
     def drawTowers(self, screen, towers, elevatedGraph, scale, towerSprite, tinyIcons, convoyCoordinates=None,
-                   shots=None, selectedTower=None):
+                   shots=None, selectedTower=None, selectedSoldiers=None):
         if shots is None:
             shots = []
+        if selectedSoldiers is None:
+            selectedSoldiers = []
 
         vertexes = elevatedGraph.getVertexes()
         lastShots = self._lastShotBySlot(shots)
@@ -222,7 +224,23 @@ class MapRenderer:
 
                 towerRect = self._towerRect(position, towerSprite)
                 self._drawTower(screen, tower, towerRect, towerSprite, tinyIcons, facingLeft, lastShots,
-                                label == selectedTower)
+                                label == selectedTower, selectedSoldiers)
+
+    # Soldier sprite under the map cursor, if any; used to select troops for tower transfers.
+    def findTowerSoldier(self, towers, elevatedGraph, pos, scale, towerSprite, tinyIcons):
+        vertexes = elevatedGraph.getVertexes()
+        for tower in towers:
+            label = tower.getVertexLabel()
+            if label in vertexes:
+                position = self.toScreen(vertexes[label].getCoordinates(), scale)
+                towerRect = self._towerRect(position, towerSprite)
+                soldiers = tower.getSoldiers()
+                for slot in range(len(soldiers)):
+                    soldier = soldiers[slot]
+                    slotRect = self._slotRect(towerRect, slot, tinyIcons[soldier.getKind()])
+                    if slotRect.collidepoint(pos):
+                        return tower, soldier
+        return None
 
     # Dotted circle of the greatest Ref of the soldiers in tower; brighter while the convoy is inside.
     def _drawRange(self, screen, tower, coordinates, position, scale, convoyCoordinates):
@@ -284,7 +302,8 @@ class MapRenderer:
                 lastShots[key] = shot
         return lastShots
 
-    def _drawTower(self, screen, tower, towerRect, towerSprite, tinyIcons, facingLeft, lastShots, selected):
+    def _drawTower(self, screen, tower, towerRect, towerSprite, tinyIcons, facingLeft, lastShots, selected,
+                   selectedSoldiers):
         label = tower.getVertexLabel()
 
         # Shadow on the ground
@@ -309,6 +328,8 @@ class MapRenderer:
             elif firing:
                 slotRect.x -= 1
             screen.blit(sprite, slotRect)
+            if soldiers[slot] in selectedSoldiers:
+                screen.rect((246, 198, 98), slotRect.inflate(4, 4), width=1, border_radius=2)
 
             if firing:
                 muzzle = self._muzzle(slotRect, kind, facingLeft)

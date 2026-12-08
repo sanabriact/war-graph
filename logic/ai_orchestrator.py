@@ -99,9 +99,10 @@ class AIOrchestrator:
             "otros vértices aislados. GE también puede tener componentes desconectadas.\n"
             "Usa tipos de vértice permitidos por el esquema. Toda posición ELEVATED debe incluir "
             "height y watch_radius. Los caminos elevados omiten resistance; los puentes incluyen "
-            "resistance. En times incluye solo medios permitidos y tiempos positivos.\n"
+            "resistance. No incluyas tiempos en las aristas elevadas: se derivan de config_feet_speed "
+            "y config_motorcycle_speed globales.\n"
             "Incluye convoy con cantidades enteras no negativas de tanques, camiones y robots, "
-            "con un total de 1 a 256. Devuelve solo JSON, sin explicación, markdown ni texto adicional."
+            "con un total de 1 a 3000. Devuelve solo JSON, sin explicación, markdown ni texto adicional."
         )
 
     # Call the model with the AI role.

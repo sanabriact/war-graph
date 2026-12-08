@@ -57,7 +57,7 @@ class Persistence:
     # Return "" if counts is a valid convoy composition, otherwise the error message.
     @staticmethod
     def validateConvoy(counts):
-        maxMachines = 256
+        maxMachines = 3000
 
         if not isinstance(counts, dict) or counts.keys() != {"tanks", "trucks", "robots"}:
             return "El convoy debe incluir las cantidades \"tanks\", \"trucks\" y \"robots\"."
@@ -147,6 +147,8 @@ class Persistence:
             "config_beta": (lambda value: value >= 0, "mayor o igual a 0"),
             "config_helicopter_cost": (lambda value: value >= 0, "mayor o igual a 0"),
             "config_helicopter_speed": (lambda value: value > 0, "mayor que 0"),
+            "config_feet_speed": (lambda value: value > 0, "mayor que 0"),
+            "config_motorcycle_speed": (lambda value: value > 0, "mayor que 0"),
         }
 
     @staticmethod
@@ -338,7 +340,7 @@ class Persistence:
         return bool(path)
 
     # One edge: both nodes are labels of its graph. The graph is undirected.
-    # MAZE corridor: length and velocity. ELEVATED: path or bridge with optional ground times.
+    # MAZE corridor: length and velocity. ELEVATED times come from the global settings.
     @staticmethod
     def _validateEdge(edge, graphType, labels):
         if not isinstance(edge, dict) or "node1" not in edge or "node2" not in edge:
@@ -348,7 +350,7 @@ class Persistence:
         if graphType == "MAZE":
             allowedKeys.add("velocity")
         else:
-            allowedKeys.update(("times", "resistance"))
+            allowedKeys.add("resistance")
         if not set(edge).issubset(allowedKeys):
             return graphType + ": la arista contiene propiedades que no corresponden a su tipo."
 
@@ -374,22 +376,6 @@ class Persistence:
         length = edge.get("length")
         if not Persistence._isFiniteNumber(length) or length <= 0:
             return edgeName + ", \"length\" debe ser un número mayor que 0."
-
-        times = edge.get("times", [])
-        if not isinstance(times, list):
-            return edgeName + ", \"times\" debe ser una lista de medios terrestres permitidos."
-
-        seenTransports = set()
-        for item in times:
-            if not isinstance(item, dict) or len(item) != 1:
-                return edgeName + ", cada tiempo debe indicar un único medio terrestre."
-            transport = next(iter(item))
-            if transport not in ("feet", "motorcycle") or transport in seenTransports:
-                return edgeName + ", \"times\" solo puede incluir una vez \"feet\" o \"motorcycle\"."
-            seenTransports.add(transport)
-            value = item[transport]
-            if not Persistence._isFiniteNumber(value) or value <= 0:
-                return edgeName + ", el tiempo \"" + transport + "\" debe ser un número mayor que 0."
 
         if "velocity" in edge:
             return edgeName + ", los caminos y puentes elevados no tienen \"velocity\"."

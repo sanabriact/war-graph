@@ -1,7 +1,8 @@
 # Configurable values of a game. Each scenario parameter has one matching attribute.
 class Settings:
     def __init__(self, k, do, hn, alpha, tp, budget, beta, helicopterCost,
-                 helicopterSpeed, towerHeight, watchRadius, corridorVelocity):
+                 helicopterSpeed, towerHeight, watchRadius, corridorVelocity,
+                 footSpeed, motorcycleSpeed):
         self._k = k                             # config_towers: max number of towers
         self._do = do                            # config_score_time: D0, reference time in S(p)
         self._hn = hn                            # config_helicopter_uses: times the helicopter can be used
@@ -14,6 +15,8 @@ class Settings:
         self._towerHeight = towerHeight          # z of an elevated vertex without "height" (metres)
         self._watchRadius = watchRadius          # RV of an elevated vertex without "watch_radius" (metres)
         self._corridorVelocity = corridorVelocity  # velocity (m/s) of the maze corridors made in the manual editor
+        self._footSpeed = footSpeed                # global walking speed (m/s) for elevated connections
+        self._motorcycleSpeed = motorcycleSpeed    # global motorcycle speed (m/s) for elevated connections
 
     def getK(self):
         return self._k
@@ -86,3 +89,15 @@ class Settings:
 
     def setCorridorVelocity(self, corridorVelocity):
         self._corridorVelocity = corridorVelocity
+
+    def getFootSpeed(self):
+        return self._footSpeed
+
+    def setFootSpeed(self, footSpeed):
+        self._footSpeed = footSpeed
+
+    def getMotorcycleSpeed(self):
+        return self._motorcycleSpeed
+
+    def setMotorcycleSpeed(self, motorcycleSpeed):
+        self._motorcycleSpeed = motorcycleSpeed

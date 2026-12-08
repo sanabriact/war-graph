@@ -75,7 +75,7 @@ class PanelRenderer:
         y = 116
         if editMode in ("MAZE", "ELEVATED"):
             y = self._drawText(screen, panel, "Clic: crear nodo. Arrastra entre nodos para editar su arista. "
-                               "Doble clic y arrastra: mover nodo. Esc: cancelar.", y, font=self._smallFont) + 10
+                               "Doble clic y arrastra: mover nodo. R: eliminar nodo. Esc: cancelar.", y, font=self._smallFont) + 10
         if editMode == "MAZE":
             self._drawText(screen, panel, "Sobre un nodo, pulsa I para marcar IN u O para marcar OUT.", y, font=self._smallFont)
         if editMode == "ELEVATED":
@@ -190,7 +190,8 @@ class PanelRenderer:
     # Compact shop for deployment and play: budget, soldier cards, inventory and helicopter status.
     # shopRows maps each kind to its card; Game positions the purchase and transport buttons.
     def drawShop(self, screen, panel, resourceManager, shopRows, inventoryTop, errorMessage,
-                 selectedSoldiers, selectedTower, deploymentManager, helicopterInfoY, matchTime=None):
+                 selectedSoldiers, selectedTower, deploymentManager, helicopterInfoY, matchTime=None,
+                 selectedTowerSoldiers=None, selectedSourceTower=None):
         screen.fill((30, 28, 42), panel)
         x = panel.left + 16
         cardWidth = panel.width - 32
@@ -251,12 +252,23 @@ class PanelRenderer:
             if column > 0:
                 y += 32
 
+        if selectedTowerSoldiers is None:
+            selectedTowerSoldiers = []
         selectionText = "Seleccionados: " + str(len(selectedSoldiers)) + " · Torre: "
-        if selectedTower is None:
+        if selectedTowerSoldiers:
+            selectionText = ("Traslado: " + str(len(selectedTowerSoldiers)) + " desde " +
+                             str(selectedSourceTower) + " · destino: ")
+            if selectedTower is None:
+                selectionText += "elige una torre"
+            else:
+                selectionText += str(selectedTower)
+        elif selectedTower is None:
             selectionText += "Elige una torre en el mapa"
         else:
             selectionText += str(selectedTower)
         self._drawText(screen, panel, selectionText, y + 2, (224, 221, 215), self._smallFont)
+        self._drawText(screen, panel, "Para mover soldados, selecciónalos en la torre, elige destino y transporte.",
+                       y + 24, (150, 146, 140), self._smallFont)
 
         # Helicopter: flights left, cost per flight and whether it is flying
         if deploymentManager is not None:

@@ -12,7 +12,9 @@ The following describes the JSON object accepted by Persistence. Fields are case
     { "config_budget": finite number >= 0 },
     { "config_beta": finite number >= 0 },
     { "config_helicopter_cost": finite number >= 0 },
-    { "config_helicopter_speed": finite number > 0 }
+    { "config_helicopter_speed": finite number > 0 },
+    { "config_feet_speed": finite number > 0 },
+    { "config_motorcycle_speed": finite number > 0 }
   ],
   "convoy": {
     "tanks": integer >= 0,
@@ -63,10 +65,6 @@ The following describes the JSON object accepted by Persistence. Fields are case
         {
           "node1": vertex label,
           "node2": vertex label,
-          "times": [
-            { "feet": finite number > 0 },
-            { "motorcycle": finite number > 0 }
-          ],
           "resistance": integer > 0,
           "length": finite number > 0
         }
@@ -77,8 +75,9 @@ The following describes the JSON object accepted by Persistence. Fields are case
 
 Required fields and rules:
 - The root object must contain params, convoy, graphs and edges. No field is filled in by AI during JSON import.
-- params contains exactly the nine configuration objects above, in the shown order. config_angle was removed because it is not used by the game requirements.
-- convoy is required and contains exactly the three integer counts. Their sum must be from 1 to 256 inclusive.
+- params contains exactly the eleven configuration objects above, in the shown order. config_angle was removed because it is not used by the game requirements.
+- config_feet_speed and config_motorcycle_speed are the global GE speeds in metres per second; each edge's travel time is its length divided by that speed.
+- convoy is required and contains exactly the three integer counts. Their sum must be from 1 to 3000 inclusive.
 - graphs contains exactly one MAZE and one ELEVATED graph. Labels and IDs are unique within each graph. IDs are finite, non-negative numbers. Coordinates are finite positive metres.
 - MAZE has exactly one IN, exactly one OUT and any number of NORMAL positions. IN and OUT are different and cannot have a direct edge. There must be a path between IN and OUT; other Maze components may be disconnected.
 - ELEVATED has exactly one BASE. Other positions may be NORMAL, CANDIDATE, TRANSIT or HELIPORT. GE may contain disconnected components.
@@ -86,8 +85,8 @@ Required fields and rules:
 - node1 and node2 name vertices from the graph identified by graph_type. Connections are undirected.
 - Each graph has one edge group. The MAZE group contains corridors; each needs length and velocity and cannot have times or resistance.
 - ELEVATED connections are paths or bridges. A positive integer resistance identifies a bridge. If resistance is absent, the connection is a path. Paths do not store resistance or max_resistance.
-- ELEVATED times is optional. When present, it is a list of zero, one or two single-key objects. Each allowed medium may appear once and must have a positive finite time. An omitted medium is unavailable; it is never treated as a zero-cost connection.
-- Tower planning uses the BASE component reachable through edges with a feet time. Connections without feet remain in the graph and may still be used by another permitted medium.
-- Units: coordinates, length, height and watch_radius are metres; times, config_score_time, config_evading_damage_time and config_bridges_reconstruction_time are seconds; velocity and config_helicopter_speed are metres per second; budget and helicopter cost are coins.
+- ELEVATED connections do not store per-edge times. Both ground modes are enabled when scenarios are loaded; the Edge model still permits a missing mode for programmatically constructed graphs.
+- Tower planning uses the BASE component reachable through GE edges, weighted by automatically derived walking times.
+- Units: coordinates, length, height and watch_radius are metres; times, config_score_time, config_evading_damage_time and config_bridges_reconstruction_time are seconds; velocity, config_helicopter_speed, config_feet_speed and config_motorcycle_speed are metres per second; budget and helicopter cost are coins.
 - The convoy JSON field and edge type are interpreted by Persistence. No separate edge_type key is required.
-- Scenarios from the earlier format must be updated before import if they omit ELEVATED, omit convoy, omit height or watch_radius, or contain config_angle. Field names remain case-sensitive.
+- Earlier scenarios with per-edge ELEVATED times or without the two global speed parameters must be updated before import. Replace those times with config_feet_speed and config_motorcycle_speed. Older scenarios that omit ELEVATED, convoy, height or watch_radius, or contain config_angle must also be updated. Field names remain case-sensitive.

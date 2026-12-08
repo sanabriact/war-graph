@@ -180,6 +180,88 @@ class DeploymentManager:
         self._errorMessage = ""
         return True
 
+    # Move soldiers already occupying one tower to another using the ground-trip flow.
+    def moveSoldiers(self, soldiers, originLabel, destinationLabel, transport="automatic"):
+        if not isinstance(soldiers, list) or not soldiers:
+            self._errorMessage = "Selecciona soldados de una torre para trasladarlos."
+            return False
+        if originLabel == destinationLabel:
+            self._errorMessage = "Elige una torre destino diferente a la de origen."
+            return False
+
+        origin = self.findTower(originLabel)
+        destination = self.findTower(destinationLabel)
+        if origin is None or destination is None:
+            self._errorMessage = "El origen y el destino deben ser torres existentes."
+            return False
+
+        selected = set()
+        for soldier in soldiers:
+            if soldier in selected or soldier not in origin.getSoldiers():
+                self._errorMessage = "La selección contiene soldados que no ocupan la torre de origen."
+                return False
+            if self.isSoldierTravelling(soldier):
+                self._errorMessage = "Un soldado seleccionado ya está en tránsito."
+                return False
+            selected.add(soldier)
+
+        if transport == "automatic":
+            transport = self._fastestGroundTransport(originLabel, destinationLabel)
+        if transport not in ("feet", "motorcycle"):
+            self._errorMessage = "El traslado entre torres debe ser a pie o en motocicleta."
+            return False
+        capacity = self._byFoot.getCapacity()
+        if transport == "motorcycle":
+            capacity = self._motorcycle.getCapacity()
+        if len(soldiers) > capacity:
+            self._errorMessage = "La selección supera la capacidad del transporte elegido."
+            return False
+        if destination.getFreeSlots() < len(soldiers):
+            self._errorMessage = "La torre destino no tiene cupo suficiente, contando sus reservas."
+            return False
+
+        route = self._findRoute(originLabel, destinationLabel, transport)
+        if not route:
+            self._errorMessage = "No existe una ruta disponible hasta la torre destino."
+            return False
+
+        originSoldiers = origin.getSoldiers()
+        for soldier in soldiers:
+            originSoldiers.remove(soldier)
+            destination.getReservationQueue().queue(soldier)
+
+        trip = Trip(soldiers=list(soldiers), transport=transport, towerLabel=destinationLabel,
+                    currentLabel=originLabel)
+        self._trips.append(trip)
+        self._followRoute(trip, route, self._clock.getCurrentTime())
+        self._errorMessage = ""
+        return True
+
+    # True when a soldier belongs to any active trip.
+    def isSoldierTravelling(self, soldier):
+        for trip in self._trips:
+            if trip.getState() != "arrived" and soldier in trip.getSoldiers():
+                return True
+        return False
+
+    # Pick the available ground mode with the shorter Dijkstra time.
+    def _fastestGroundTransport(self, originLabel, destinationLabel):
+        fastest = None
+        fastestTime = None
+        for transport in ("feet", "motorcycle"):
+            try:
+                distances, route = self._elevatedGraph.dijkstra(originLabel, destinationLabel,
+                                                                 weightKey=transport)
+            except (KeyError, ValueError):
+                route = []
+                distances = {}
+            if route:
+                travelTime = distances[destinationLabel][1]
+                if fastest is None or travelTime < fastestTime:
+                    fastest = transport
+                    fastestTime = travelTime
+        return fastest
+
     # Helicopter flight with the selected soldiers to tower (already validated by orderTransport).
     # Checks: helicopter on the ground, uses left, money for the flight and free places: the
     # destination keeps as many as fit and the rest go to the nearest towers with free places.
@@ -423,6 +505,11 @@ class DeploymentManager:
 
     # The bridge is back with its original resistance; waiting trips try again.
     def _onBridgeRebuilt(self, edge, eventTime):
+        if edge.getType() != "bridge":
+            return
+        maxResistance = edge.getMaxResistance()
+        if type(maxResistance) is not int or maxResistance <= 0:
+            return
         edge.setResistance(edge.getMaxResistance())
         edge.setAvailable(True)
 
@@ -433,7 +520,12 @@ class DeploymentManager:
 
     # A motorcycle finished crossing the bridge at eventTime.
     def _wearBridge(self, edge, eventTime):
+        if edge.getType() != "bridge":
+            return
+
         resistance = edge.getResistance() - 1
+        if resistance < 0:
+            resistance = 0
         edge.setResistance(resistance)
         if resistance <= 0 and edge.getAvailable():
             edge.setAvailable(False)

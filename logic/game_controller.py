@@ -54,6 +54,7 @@ class GameController:
             k=5, do=60, hn=3, alpha=10, tp=30,
             budget=3000, beta=0.1, helicopterCost=200, helicopterSpeed=10,
             towerHeight=10, watchRadius=10, corridorVelocity=5,
+            footSpeed=5 * 1000 / 3600, motorcycleSpeed=5 * 1000 / 3600 * 3,
         )
 
     # Getters and setters
@@ -235,6 +236,11 @@ class GameController:
                 self._finishMatch("elimination", eventTime)
         elif event.getEventType() == "matchTimeLimit":
             self._finishMatch("survival", eventTime)
+        elif event.getEventType() == "autoReassign":
+            self._autoReassign(eventTime)
+            if self._phase == "playing":
+                self._eventManager.schedule(time=round(eventTime + 1, 10), priority=1,
+                                            eventType="autoReassign", data=None)
         else:
             self._convoyManager.handleEvent(event)
             if self._convoyManager.getExitReached():
@@ -317,20 +323,22 @@ class GameController:
         for group in scenario["edges"]:
             graph = graphs[group["graph_type"]]
             for link in group["edges_list"]:
-                times = {}
-                for item in link.get("times", []):
-                    times.update(item)
                 resistance = None
                 velocity = 0
                 edgeType = "path"
+                length = link["length"]
+                times = {}
                 if group["graph_type"] == "MAZE":
                     edgeType = "corridor"
                     velocity = link["velocity"]
-                elif "resistance" in link:
-                    edgeType = "bridge"
-                    resistance = link["resistance"]
+                else:
+                    times = self._groundTimes(length, values["config_feet_speed"],
+                                              values["config_motorcycle_speed"])
+                    if "resistance" in link:
+                        edgeType = "bridge"
+                        resistance = link["resistance"]
                 graph.insertEdge(Edge((link["node1"], link["node2"]), resistance, times,
-                                      link["length"], velocity=velocity, edgeType=edgeType))
+                                      length, velocity=velocity, edgeType=edgeType))
         self._scenario = scenario
         self._scenarioSource = source
         self._applySettings(values)
@@ -360,6 +368,8 @@ class GameController:
             "config_beta": self._settings.getBeta(),
             "config_helicopter_cost": self._settings.getHelicopterCost(),
             "config_helicopter_speed": self._settings.getHelicopterSpeed(),
+            "config_feet_speed": self._settings.getFootSpeed(),
+            "config_motorcycle_speed": self._settings.getMotorcycleSpeed(),
             "convoy_tanks": self._manualConvoy["tanks"],
             "convoy_trucks": self._manualConvoy["trucks"],
             "convoy_robots": self._manualConvoy["robots"],
@@ -382,7 +392,8 @@ class GameController:
         settings = {}
         for key in ("config_towers", "config_score_time", "config_helicopter_uses",
                     "config_evading_damage_time", "config_bridges_reconstruction_time",
-                    "config_budget", "config_beta", "config_helicopter_cost", "config_helicopter_speed"):
+                    "config_budget", "config_beta", "config_helicopter_cost", "config_helicopter_speed",
+                    "config_feet_speed", "config_motorcycle_speed"):
             settings[key] = values[key]
         self._applySettings(settings)
         self._manualConvoy = {"tanks": values["convoy_tanks"], "trucks": values["convoy_trucks"],
@@ -400,6 +411,11 @@ class GameController:
         self._settings.setBeta(values["config_beta"])
         self._settings.setHelicopterCost(values["config_helicopter_cost"])
         self._settings.setHelicopterSpeed(values["config_helicopter_speed"])
+        self._settings.setFootSpeed(values["config_feet_speed"])
+        self._settings.setMotorcycleSpeed(values["config_motorcycle_speed"])
+
+    def _groundTimes(self, length, footSpeed, motorcycleSpeed):
+        return {"feet": length / footSpeed, "motorcycle": length / motorcycleSpeed}
 
     def _prepareMap(self, graphs=None):
         self._editMode = "select"
@@ -452,14 +468,12 @@ class GameController:
                     corridor = Edge(labels, resistance=None, times={}, length=link["length"], velocity=link["velocity"])
                     graph.insertEdge(corridor)
                 else:
-                    times = {}
-                    for item in link.get("times", []):
-                        times.update(item)
-
                     resistance = link.get("resistance")
                     edgeType = "path"
                     if resistance is not None:
                         edgeType = "bridge"
+                    times = self._groundTimes(link["length"], self._settings.getFootSpeed(),
+                                              self._settings.getMotorcycleSpeed())
 
                     graph.insertEdge(Edge(
                         labels,
@@ -571,6 +585,18 @@ class GameController:
         self._errorMessage = ""
         return True
 
+    # Delete an editable vertex and its incident edges from the current layer.
+    def removeMapVertex(self, label):
+        if not self.canEdit(self._editMode):
+            return False
+        removed = self._graph[self._editMode].removeVertex(label)
+        if removed is None:
+            return False
+        for edge in removed.getEdges():
+            self._editorEdges.discard(edge)
+        self._errorMessage = ""
+        return True
+
     def markMazeVertex(self, label, role):
         if self._editMode != "MAZE" or not self.canEdit("MAZE") or role not in ("IN", "OUT"):
             return
@@ -608,7 +634,7 @@ class GameController:
     # value is the resistance of an elevated bridge. A maze corridor ignores it and always uses
     # the default velocity of Settings (the manual editor does not ask for it).
     # Return True, or False with errorMessage and nothing changed.
-    def saveMapEdge(self, origin, destination, value=None, edgeType="bridge", times=None):
+    def saveMapEdge(self, origin, destination, value=None, edgeType="bridge"):
         if not self.canEdit(self._editMode):
             return False
 
@@ -624,9 +650,6 @@ class GameController:
             self._errorMessage = "No se puede unir directamente la entrada (IN) con la salida (OUT)."
             return False
 
-        if times is None:
-            times = {}
-
         # Maze corridors use the default velocity; elevated paths and bridges have distinct properties.
         if self._editMode == "MAZE":
             value = self._settings.getCorridorVelocity()
@@ -636,16 +659,6 @@ class GameController:
         elif edgeType == "bridge" and (type(value) is not int or value <= 0):
             self._errorMessage = "Ingresa una resistencia entera mayor que cero."
             return False
-        elif not isinstance(times, dict) or len(times) > 2:
-            self._errorMessage = "Configura tiempos positivos para los medios seleccionados."
-            return False
-        else:
-            for transport, time in times.items():
-                if (transport not in ("feet", "motorcycle") or
-                        not isinstance(time, (int, float)) or isinstance(time, bool) or
-                        not isfinite(time) or time <= 0):
-                    self._errorMessage = "Los tiempos terrestres deben ser positivos y finitos."
-                    return False
 
         # Coordinates are metres; edge weights are simulated seconds (one per clock tick).
         length = dist(nodes[origin].getCoordinates(), nodes[destination].getCoordinates())
@@ -671,6 +684,7 @@ class GameController:
         resistance = value
         if edgeType == "path":
             resistance = None
+        times = self._groundTimes(length, self._settings.getFootSpeed(), self._settings.getMotorcycleSpeed())
 
         if edge is None:
             edge = Edge(labels=(origin, destination), resistance=resistance, times=times, length=length,
@@ -694,7 +708,8 @@ class GameController:
         settings = self.readSettings()
         for key in ("config_towers", "config_score_time", "config_helicopter_uses",
                     "config_evading_damage_time", "config_bridges_reconstruction_time",
-                    "config_budget", "config_beta", "config_helicopter_cost", "config_helicopter_speed"):
+                    "config_budget", "config_beta", "config_helicopter_cost", "config_helicopter_speed",
+                    "config_feet_speed", "config_motorcycle_speed"):
             params.append({key: settings[key]})
         graphData = []
         edgeData = []
@@ -716,13 +731,6 @@ class GameController:
                 if graphType == "MAZE":
                     link["velocity"] = edge.getVelocity()
                 else:
-                    times = edge.getTimes()
-                    if times:
-                        timeList = []
-                        for transport in ("feet", "motorcycle"):
-                            if transport in times:
-                                timeList.append({transport: times[transport]})
-                        link["times"] = timeList
                     if edge.getType() == "bridge":
                         link["resistance"] = edge.getResistance()
                 links.append(link)
@@ -805,10 +813,9 @@ class GameController:
     # Ground transports of section 7: on foot one soldier at 5 km/h, by motorcycle one or two
     # soldiers three times faster. Their velocities give the bridge times of the manual editor.
     def _groundTransports(self):
-        walkingSpeed = 5 * 1000 / 3600   # metres per second
         return {
-            "feet": ByFoot(velocity=walkingSpeed),
-            "motorcycle": Motorcycle(velocity=walkingSpeed * 3),
+            "feet": ByFoot(velocity=self._settings.getFootSpeed()),
+            "motorcycle": Motorcycle(velocity=self._settings.getMotorcycleSpeed()),
         }
 
     # One Tower per chosen position; its vertex changes to "TOWER".
@@ -900,6 +907,16 @@ class GameController:
             return False
 
         result = self._deploymentManager.orderTransport(inventoryIndexes, towerLabel, transport)
+        self._errorMessage = self._deploymentManager.getErrorMessage()
+        return result
+
+    # Move occupied soldiers between fixed towers during deployment or play.
+    def moveTowerSoldiers(self, soldiers, originLabel, destinationLabel, transport):
+        if self._phase not in ("deploy", "playing") or self._deploymentManager is None:
+            self._errorMessage = "Los traslados entre torres solo se permiten durante la partida."
+            return False
+
+        result = self._deploymentManager.moveSoldiers(soldiers, originLabel, destinationLabel, transport)
         self._errorMessage = self._deploymentManager.getErrorMessage()
         return result
 
@@ -996,8 +1013,49 @@ class GameController:
         self._phase = "playing"
         self._matchStartTime = self._clock.getCurrentTime()
         self._convoyManager.start(self._matchStartTime)
+        self._eventManager.schedule(time=round(self._matchStartTime + 1, 10), priority=1,
+                                    eventType="autoReassign", data=None)
         self._eventManager.schedule(time=round(self._matchStartTime + 300, 10), priority=4,
                                     eventType="matchTimeLimit", data=None)
+
+    # Reassign one soldier when the current corridor is covered by a different planned tower.
+    def _autoReassign(self, eventTime):
+        if self._phase != "playing" or self._towerPlanner is None or self._deploymentManager is None:
+            return
+
+        currentCorridor = self._convoy.getCurrentCorridor()
+        if currentCorridor is None:
+            return
+
+        watchedCorridors = self._towerPlanner.getWatchedCorridors()
+        towerUtilities = self._towerPlanner.getTowerUtilities()
+        destinationLabel = None
+        destinationUtility = None
+        for label in self._towerPlanner.getTowerLabels():
+            if currentCorridor in watchedCorridors.get(label, []):
+                destination = self._deploymentManager.findTower(label)
+                utility = towerUtilities.get(label, 0)
+                if (destination is not None and destination.getFreeSlots() > 0 and
+                        (destinationLabel is None or utility > destinationUtility)):
+                    destinationLabel = label
+                    destinationUtility = utility
+
+        if destinationLabel is None:
+            return
+
+        for origin in self._towers:
+            originLabel = origin.getVertexLabel()
+            originUtility = towerUtilities.get(originLabel, 0)
+            if (originLabel != destinationLabel and
+                    currentCorridor not in watchedCorridors.get(originLabel, []) and
+                    destinationUtility > originUtility):
+                for soldier in origin.getSoldiers():
+                    if not self._deploymentManager.isSoldierTravelling(soldier):
+                        moved = self._deploymentManager.moveSoldiers(
+                            [soldier], originLabel, destinationLabel, transport="automatic")
+                        if moved:
+                            self._errorMessage = ""
+                            return
 
     # A tower is full when occupants and reserved places reach its capacity.
     # Towers exist only after finishMap, together with the DeploymentManager.

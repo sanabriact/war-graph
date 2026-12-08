@@ -267,7 +267,7 @@ class DeploymentManager:
     # destination keeps as many as fit and the rest go to the nearest towers with free places.
     def _orderFlight(self, selectedIndexes, selectedSoldiers, tower):
         if self.isHelicopterBusy():
-            self._errorMessage = "El helicóptero está en vuelo; espera a que vuelva a la base."
+            self._errorMessage = "El helicóptero está en vuelo.Espera a que vuelva a la base."
             return False
 
         if self._helicopter.getRemainingUses() <= 0:

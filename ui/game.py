@@ -14,7 +14,9 @@ class Game:
     def __init__(self, dimensions, fps, orchestrator):
         os.environ.setdefault("SDL_WINDOWS_DPI_AWARENESS", "permonitorv2")
         pygame.init()
-        self._fps = fps                                      
+        # A held key repeats every 40 ms after 400 ms, so holding Backspace keeps deleting in a field
+        pygame.key.set_repeat(400, 40)
+        self._fps = fps
         self._screen = pygame.display.set_mode(dimensions, pygame.RESIZABLE)
         self._pixelTraductor = PixelTraductor(self._screen, dimensions)
         self._dimensions = self._pixelTraductor.getRect().size
@@ -328,7 +330,7 @@ class Game:
             NumberInput("config_beta", "Factor de altura (beta)", (rightX, 250, width, height), allowDecimals=True),
             NumberInput("config_helicopter_cost", "Costo por vuelo", (rightX, 300, width, height), allowDecimals=False),
             NumberInput("config_helicopter_speed", "Velocidad helicóptero (m/s)", (rightX, 350, width, height), allowDecimals=True),
-            NumberInput("convoy_tanks", "Tanques (total ≤ 3000)", (rightX, 420, width, height), allowDecimals=False),
+            NumberInput("convoy_tanks", "Tanques (total ≤ 300)", (rightX, 420, width, height), allowDecimals=False),
             NumberInput("convoy_trucks", "Camiones", (rightX, 470, width, height), allowDecimals=False),
             NumberInput("convoy_robots", "Robots", (rightX, 520, width, height), allowDecimals=False),
         ]
@@ -743,12 +745,19 @@ class Game:
     # Show the settings screen with the current values of Settings (the default ones the first time).
     def _openSettings(self, values):
         for numberInput in self._settingsInputs:
-            numberInput.setText(str(values[numberInput.getId()]))
+            numberInput.setText(self._formatSetting(values[numberInput.getId()]))
             numberInput.setActive(False)
         layouts = self._createSettingsInputs()
         for field, layout in zip(self._settingsInputs, layouts):
             field.setRect(layout.getRect())
         self._currentScreen = "settings"
+
+    # Text of a setting for its field: a decimal number keeps at most three decimals and no trailing
+    # zeros (2.7777 -> "2.778", 0.086 -> "0.086", 30.0 -> "30"), so it fits inside the field.
+    def _formatSetting(self, value):
+        if isinstance(value, float):
+            return format(value, ".3f").rstrip("0").rstrip(".")
+        return str(value)
 
     # Values typed on the settings screen, keyed by the id of each field.
     def _readSettingsInputs(self):

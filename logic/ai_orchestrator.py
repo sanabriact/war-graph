@@ -68,13 +68,18 @@ class AIOrchestrator:
         # reasoning tokens of models such as gpt-oss, so it leaves room for both
         try:
             timeout = getattr(self._client, "timeout", 120)
-            self._response = await self.callModel(prompt, timeout=timeout, maxTokens=32000)
-        except Exception:
-            self._response = None
-            self._errorMessage = "No se pudo generar el escenario con IA."
+            choice = await self.callModel(prompt, timeout=timeout, maxTokens=65536)
+        except Exception as error:
+            self._errorMessage = self._describeError(error)
+            return False
+
+        # The answer was cut by the token limit, so its JSON is incomplete
+        if choice.finish_reason == "length":
+            self._errorMessage = "La respuesta de la IA quedó incompleta. Intenta de nuevo."
             return False
 
         # Schema verification
+        self._response = choice.message.content
         return self.verifySchema(self._response)
 
     # Read the scenario JSON schema from schemaPath the first time and keep it
@@ -135,6 +140,7 @@ class AIOrchestrator:
             "y config_motorcycle_speed 8.33, como en el editor manual. config_score_time 30.\n"
             "- config_evading_damage_time = 300 / (200 * tanks + 100 * trucks + 50 * robots), con tres "
             "decimales.\n"
+            "- Todos los demás parámetros deben quedar dentro de los rangos que indica el esquema.\n"
             "\n"
             "CONVOY:\n"
             "- Cantidades enteras no negativas de tanques, camiones y robots, con un total entre 30 y 120 "
@@ -143,7 +149,8 @@ class AIOrchestrator:
             "Devuelve solo JSON, sin explicación, markdown ni texto adicional."
         )
 
-    # Call the model with the AI role. maxTokens limits the length of the answer.
+    # Call the model with the AI role and return its first choice: the message and the
+    # finish_reason ("length" when maxTokens cut the answer).
     async def callModel(self, prompt, timeout, maxTokens):
         completion = await self._client.chat.completions.create(
             model=self._model,
@@ -152,7 +159,40 @@ class AIOrchestrator:
             max_completion_tokens=maxTokens,
             timeout=timeout,
         )
-        return completion.choices[0].message.content
+        return completion.choices[0]
+
+    # Short message for the player from an error of the model call. The client is injected by
+    # main.py, so the error is recognised by its class name and HTTP status code, without importing
+    # the SDK here.
+    def _describeError(self, error):
+        errorName = type(error).__name__
+        statusCode = getattr(error, "status_code", None)
+
+        # Detail sent by the service, such as {"code": "json_validate_failed"}
+        errorCode = None
+        body = getattr(error, "body", None)
+        if isinstance(body, dict):
+            errorCode = body.get("code")
+
+        if errorName == "APITimeoutError":
+            return "La IA tardó demasiado en responder."
+        if errorName == "APIConnectionError":
+            return "No hay conexión con el servicio de IA."
+        if statusCode == 401:
+            return "La clave GROQ_API_KEY no es válida."
+        if statusCode == 403:
+            return "La clave no tiene permiso para usar el modelo GROQ_MODEL."
+        if statusCode == 404:
+            return "El modelo GROQ_MODEL no existe o no está disponible."
+        if statusCode == 429:
+            return "Se alcanzó el límite de uso de la IA. Espera un momento e intenta de nuevo."
+        if statusCode == 400 and errorCode == "json_validate_failed":
+            return "La IA no devolvió un JSON válido. Intenta de nuevo."
+        if statusCode == 400:
+            return "El servicio de IA rechazó la solicitud. Revisa GROQ_MODEL."
+        if statusCode is not None and statusCode >= 500:
+            return "El servicio de IA no está disponible. Intenta más tarde."
+        return "No se pudo generar el escenario con IA. Intenta de nuevo."
 
     # Close the HTTP connections of the client when the game window closes.
     async def close(self):
@@ -162,7 +202,7 @@ class AIOrchestrator:
     # True when main.py injected a client and a model; otherwise False with errorMessage.
     def hasClient(self):
         if self._client is None or not self._model:
-            self._errorMessage = "La generación con IA requiere GROQ_API_KEY y GROQ_MODEL configurados."
+            self._errorMessage = "Configura GROQ_API_KEY y GROQ_MODEL en el archivo .env para usar la IA."
             return False
         return True
 
@@ -178,9 +218,10 @@ class AIOrchestrator:
         ]
 
     # Call Persistence to check the JSON schema of the answer.
+    # The rule of the schema the answer broke is kept after a short sentence for the player.
     def verifySchema(self, content):
         errorMessage = Persistence.validateSchema(content)
         if errorMessage:
-            self._errorMessage = errorMessage
+            self._errorMessage = "La IA generó un escenario inválido. " + errorMessage
             return False
         return True

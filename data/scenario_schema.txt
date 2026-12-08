@@ -4,17 +4,17 @@ The following describes the JSON object accepted by Persistence. Fields are case
 
 {
   "params": [
-    { "config_towers": integer >= 1 },
-    { "config_score_time": finite number > 0 },
-    { "config_helicopter_uses": integer >= 0 },
-    { "config_evading_damage_time": finite number >= 0 },
-    { "config_bridges_reconstruction_time": finite number > 0 },
-    { "config_budget": finite number >= 0 },
+    { "config_towers": integer from 1 to 10 },
+    { "config_score_time": finite number > 0 and <= 300 },
+    { "config_helicopter_uses": integer from 0 to 10 },
+    { "config_evading_damage_time": finite number from 0 to 6 },
+    { "config_bridges_reconstruction_time": finite number > 0 and <= 300 },
+    { "config_budget": finite number from 0 to 10000 },
     { "config_beta": finite number from 0 to 0.1 },
-    { "config_helicopter_cost": finite number >= 0 },
+    { "config_helicopter_cost": finite number from 0 to 1000 },
     { "config_helicopter_speed": finite number > 0 and <= 16 },
-    { "config_feet_speed": finite number > 0 },
-    { "config_motorcycle_speed": finite number > 0 }
+    { "config_feet_speed": finite number > 0 and <= 4 },
+    { "config_motorcycle_speed": finite number > 0 and <= 16 }
   ],
   "convoy": {
     "tanks": integer >= 0,
@@ -77,7 +77,7 @@ Required fields and rules:
 - The root object must contain params, convoy, graphs and edges. No field is filled in by AI during JSON import.
 - params contains exactly the eleven configuration objects above, in the shown order. config_angle was removed because it is not used by the game requirements.
 - config_feet_speed and config_motorcycle_speed are the global GE speeds in metres per second; each edge's travel time is its length divided by that speed.
-- convoy is required and contains exactly the three integer counts. Their sum must be from 1 to 3000 inclusive.
+- convoy is required and contains exactly the three integer counts. Their sum must be from 1 to 300 inclusive.
 - graphs contains exactly one MAZE and one ELEVATED graph. Labels and IDs are unique within each graph. IDs are finite, non-negative numbers. Coordinates are finite positive metres.
 - MAZE has exactly one IN, exactly one OUT and any number of NORMAL positions. IN and OUT are different and cannot have a direct edge. Every MAZE vertex must be connected to the others through corridors, so there is a path between IN and OUT.
 - ELEVATED has exactly one BASE. Other positions may be NORMAL, CANDIDATE, TRANSIT or HELIPORT. Every ELEVATED vertex must be connected to the others through paths or bridges.

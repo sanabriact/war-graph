@@ -457,20 +457,14 @@ class DeploymentManager:
 
         # With parallel bridges, the fastest available one for this transport
         nextLabel = route[1]
-        nextEdge = None
-        edgeDuration = None
-        for edge in self._elevatedGraph.getEdgesBetween(trip.getCurrentLabel(), nextLabel):
-            if edge.getAvailable():
-                candidateDuration = edge.getTimes()[trip.getTransport()]
-                if nextEdge is None or candidateDuration < edgeDuration:
-                    nextEdge = edge
-                    edgeDuration = candidateDuration
-
+        nextEdge = self._elevatedGraph.getLightestEdgeBetween(trip.getCurrentLabel(), nextLabel, trip.getTransport())
         if nextEdge is None:
             trip.setCurrentEdge(None)
             trip.setNextLabel(None)
             trip.setState("waiting")
             return
+
+        edgeDuration = nextEdge.getTimes()[trip.getTransport()]
 
         trip.setCurrentEdge(nextEdge)
         trip.setNextLabel(nextLabel)

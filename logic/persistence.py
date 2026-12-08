@@ -57,7 +57,8 @@ class Persistence:
     # Return "" if counts is a valid convoy composition, otherwise the error message.
     @staticmethod
     def validateConvoy(counts):
-        maxMachines = 3000
+        # 300 machines are already a long match; the AI prompt asks for 30 to 120
+        maxMachines = 300
 
         if not isinstance(counts, dict) or counts.keys() != {"tanks", "trucks", "robots"}:
             return "El convoy debe incluir las cantidades \"tanks\", \"trucks\" y \"robots\"."
@@ -133,24 +134,32 @@ class Persistence:
             return -float_info.max <= value <= float_info.max
         return isfinite(value)
 
-    # Shared value rules in the order specified by data/scenario_schema.txt.
+    # Shared value rules in the order specified by data/scenario_schema.txt. Every value has an upper
+    # limit that keeps the game playable on a map of about 230 x 160 m and a match of 300 s.
     @staticmethod
     def _settingsRules():
         return {
-            # K and hn count towers and flights, so they must be whole numbers (K = 2.5 allowed 3 towers)
-            "config_towers": (lambda value: isinstance(value, int) and value >= 1, "entero mayor o igual a 1"),
-            "config_score_time": (lambda value: value > 0, "mayor que 0"),
-            "config_helicopter_uses": (lambda value: isinstance(value, int) and value >= 0, "entero mayor o igual a 0"),
-            "config_evading_damage_time": (lambda value: value >= 0, "mayor o igual a 0"),
-            "config_bridges_reconstruction_time": (lambda value: value > 0, "mayor que 0"),
-            "config_budget": (lambda value: value >= 0, "mayor o igual a 0"),
+            # K and hn count towers and flights, so they must be whole numbers (K = 2.5 allowed 3 towers).
+            # 10 towers are 30 places, more than a map of this size can use
+            "config_towers": (lambda value: isinstance(value, int) and 1 <= value <= 10, "entero entre 1 y 10"),
+            # D0 is a reference time of the planning: at most the 300 s of a match
+            "config_score_time": (lambda value: 0 < value <= 300, "mayor que 0 y menor o igual a 300"),
+            "config_helicopter_uses": (lambda value: isinstance(value, int) and 0 <= value <= 10, "entero entre 0 y 10"),
+            # alpha = 300 / total HP of the convoy: at most 300 / 50, a convoy of a single robot
+            "config_evading_damage_time": (lambda value: 0 <= value <= 6, "entre 0 y 6"),
+            # A bridge rebuilt after the 300 s of a match would never come back
+            "config_bridges_reconstruction_time": (lambda value: 0 < value <= 300, "mayor que 0 y menor o igual a 300"),
+            # 10000 coins buy 20 artillery soldiers, more than the places of 10 towers need
+            "config_budget": (lambda value: 0 <= value <= 10000, "entre 0 y 10000"),
             # With z <= 15 m, Ref = Rbase * (1 + beta * z) stays at most 2.5 * Rbase
-            "config_beta": (lambda value: 0 <= value <= 0.1, "mayor o igual a 0 y menor o igual a 0.1"),
-            "config_helicopter_cost": (lambda value: value >= 0, "mayor o igual a 0"),
+            "config_beta": (lambda value: 0 <= value <= 0.1, "entre 0 y 0.1"),
+            # A flight costs at most two artillery soldiers
+            "config_helicopter_cost": (lambda value: 0 <= value <= 1000, "entre 0 y 1000"),
             # Capped near twice the default motorcycle speed, so flights do not cross the map in seconds
             "config_helicopter_speed": (lambda value: 0 < value <= 16, "mayor que 0 y menor o igual a 16"),
-            "config_feet_speed": (lambda value: value > 0, "mayor que 0"),
-            "config_motorcycle_speed": (lambda value: value > 0, "mayor que 0"),
+            # On foot at most about 14 km/h; the motorcycle never faster than the helicopter cap
+            "config_feet_speed": (lambda value: 0 < value <= 4, "mayor que 0 y menor o igual a 4"),
+            "config_motorcycle_speed": (lambda value: 0 < value <= 16, "mayor que 0 y menor o igual a 16"),
         }
 
     @staticmethod

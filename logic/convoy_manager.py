@@ -152,22 +152,52 @@ class ConvoyManager:
             self._exitTime = eventTime
             self._lastDecision = "El convoy llegó a la salida " + self._exitLabel + "."
 
-    # Recompute every weight, search the best route to the exit and enter its first corridor.
+    # Recompute every weight, search the best route from the current vertex to the exit and enter
+    # its first corridor (section 6). If that route goes back to the previous vertex, the best route
+    # whose first move is different is used instead; going back is allowed only when there is none.
     def _chooseNextCorridor(self, startTime):
         self._updateWeights()
+        currentLabel = self._convoy.getCurrentVertex().getLabel()
 
-        # Gm is undirected: one Dijkstra from the exit gives the cost from every vertex to the exit
-        distances, _ = self._mazeGraph.dijkstra(self._exitLabel, None, weightKey="convoyWeight")
-
-        edge, nextLabel, avoidedLabel = self._chooseEdge(distances)
-        if edge is None:
+        distances, route = self._mazeGraph.dijkstra(currentLabel, self._exitLabel, weightKey="convoyWeight")
+        if not route:
             self._lastDecision = "El convoy no tiene ruta hacia la salida."
             return
 
-        route = self._buildRoute(nextLabel, distances)
+        previousLabel = None
+        if self._convoy.getPreviousVertex() is not None:
+            previousLabel = self._convoy.getPreviousVertex().getLabel()
+
+        avoidedLabel = None
+        if route[1] == previousLabel:
+            alternativeDistances, alternativeRoute = self._routeWithoutGoingBack(currentLabel, previousLabel)
+            if alternativeRoute:
+                distances = alternativeDistances
+                route = alternativeRoute
+                avoidedLabel = previousLabel
+
+        # With parallel corridors, the one of least weight is the one the route goes through
+        edge = self._mazeGraph.getLightestEdgeBetween(route[0], route[1], "convoyWeight")
         self._convoy.setRoute(route)
-        self._lastDecision = self._describeDecision(route, distances, avoidedLabel, edge)
+        self._lastDecision = self._describeDecision(route, distances[self._exitLabel][1], avoidedLabel)
         self._scheduleCorridor(edge, startTime)
+
+    # Best route from currentLabel to the exit whose first move does not go to previousLabel:
+    # Dijkstra with the corridors between both vertexes unavailable for a moment. A Dijkstra route
+    # never repeats a vertex, so it cannot use them later either. Their availability is restored
+    # before returning. Return (distances, route), with an empty route when there is none.
+    def _routeWithoutGoingBack(self, currentLabel, previousLabel):
+        backCorridors = self._mazeGraph.getEdgesBetween(currentLabel, previousLabel)
+        availability = []
+        for corridor in backCorridors:
+            availability.append(corridor.getAvailable())
+            corridor.setAvailable(False)
+
+        try:
+            return self._mazeGraph.dijkstra(currentLabel, self._exitLabel, weightKey="convoyWeight")
+        finally:
+            for index in range(len(backCorridors)):
+                backCorridors[index].setAvailable(availability[index])
 
     # w(e) = t(e) + alpha * P(e) of every corridor, with the soldiers that are in towers now.
     def _updateWeights(self):
@@ -318,64 +348,12 @@ class ConvoyManager:
                 recentShots.append(entry)
         return recentShots
 
-    # Edge to the neighbour n with the lowest w(current, n) + cost(n -> exit); ties by label.
-    # Navigation rule: the previous vertex is chosen only when no other neighbour reaches the exit.
-    # Return (edge, nextLabel, avoidedLabel); avoidedLabel is the previous vertex when going back
-    # was the best route and another one was taken, otherwise None.
-    def _chooseEdge(self, distances):
-        convoy = self._convoy
-        currentLabel = convoy.getCurrentVertex().getLabel()
-        previousLabel = None
-        if convoy.getPreviousVertex() is not None:
-            previousLabel = convoy.getPreviousVertex().getLabel()
-
-        bestEdge = None
-        bestLabel = None
-        bestCost = float("inf")
-        backEdge = None
-        backCost = float("inf")
-
-        for edge in convoy.getCurrentVertex().getEdges():
-            if edge.getAvailable():
-                nextLabel = edge.getOtherLabel(currentLabel)
-                cost = edge.getConvoyWeight() + distances[nextLabel][1]
-                if cost != float("inf"):
-                    if nextLabel == previousLabel:
-                        backEdge = edge
-                        backCost = cost
-                    elif cost < bestCost or (cost == bestCost and nextLabel < bestLabel):
-                        bestEdge = edge
-                        bestLabel = nextLabel
-                        bestCost = cost
-
-        # Dead end: going back is the only way to the exit
-        if bestEdge is None:
-            return backEdge, previousLabel, None
-
-        avoidedLabel = None
-        if backEdge is not None and backCost < bestCost:
-            avoidedLabel = previousLabel
-        return bestEdge, bestLabel, avoidedLabel
-
-    # Labels from the current vertex to the exit: after nextLabel, each vertex is followed by its
-    # predecessor in the Dijkstra from the exit, which is its next step towards the exit.
-    def _buildRoute(self, nextLabel, distances):
-        route = [self._convoy.getCurrentVertex().getLabel()]
-        label = nextLabel
-        while label is not None:
-            route.append(label)
-            label = distances[label][0]
-        return route
-
     # Text for the UI: where the convoy is going and why its route changed (section 13).
-    # edge is the chosen corridor: with parallel corridors only its weight counts.
-    def _describeDecision(self, route, distances, avoidedLabel, edge):
+    # totalCost: sum of w(e) of the route, the cost Dijkstra gives at the exit.
+    def _describeDecision(self, route, totalCost, avoidedLabel):
         currentLabel = route[0]
         # ">" and not an arrow: the fonts of the panel do not have the arrow character
         routeText = " > ".join(route)
-
-        # w(current, next) + cost from next to the exit
-        totalCost = edge.getConvoyWeight() + distances[route[1]][1]
 
         text = "En " + currentLabel + " elige " + routeText + " (costo " + format(totalCost, ".1f") + " s)."
         previousVertex = self._convoy.getPreviousVertex()

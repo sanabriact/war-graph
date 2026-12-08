@@ -12,6 +12,7 @@ class NumberInput:
         self._allowDecimals = allowDecimals
         self._text = ""          # what the player has typed
         self._active = False     # True while it receives the keyboard input
+        self._maxLength = 8      # characters that fit inside the field; every limit of logic/ needs fewer
 
     def getId(self):
         return self._id
@@ -49,6 +50,12 @@ class NumberInput:
     def setActive(self, active):
         self._active = active
 
+    def getMaxLength(self):
+        return self._maxLength
+
+    def setMaxLength(self, maxLength):
+        self._maxLength = maxLength
+
     # A click selects or deselects the field; while selected, it reads the typed keys.
     def handleInput(self, inputEvent):
         if inputEvent.type == pygame.MOUSEBUTTONDOWN and inputEvent.button == 1:
@@ -61,9 +68,12 @@ class NumberInput:
             elif self._isAllowed(inputEvent.unicode):
                 self._text += inputEvent.unicode
 
-    # Digits always; the sign only at the start; one decimal point if decimals are allowed.
-    # The sign is accepted so that logic/ can reject negative values with a clear message.
+    # Digits always; the sign only at the start; one decimal point if decimals are allowed; nothing
+    # once the text reaches maxLength. The sign is accepted so that logic/ can reject negative values
+    # with a clear message.
     def _isAllowed(self, character):
+        if len(self._text) >= self._maxLength:
+            return False
         if character != "" and character in "0123456789":
             return True
         if character == "-":

@@ -264,6 +264,20 @@ class Graph:
                 edges.append(edge)
         return edges
 
+    # Available edge of least weight (weightKey as in dijkstra) between two vertexes, or None.
+    # With parallel edges it is the one a shortest path between them goes through. Used by the
+    # convoy (convoyWeight) and the ground trips (time of their transport).
+    def getLightestEdgeBetween(self, firstLabel, secondLabel, weightKey):
+        lightestEdge = None
+        lightestWeight = None
+        for edge in self.getEdgesBetween(firstLabel, secondLabel):
+            if edge.getAvailable():
+                weight = self._getEdgeWeight(edge, weightKey)
+                if weight is not None and (lightestEdge is None or weight < lightestWeight):
+                    lightestEdge = edge
+                    lightestWeight = weight
+        return lightestEdge
+
     # Midpoint [x, y] of edge.
     def getEdgeMidpoint(self, edge):
         firstLabel, secondLabel = edge.getLabels()

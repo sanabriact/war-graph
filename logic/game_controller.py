@@ -52,14 +52,15 @@ class GameController:
         # alpha = 300 s of match / 7000 HP of the default convoy: losing the whole convoy weighs
         # as much as spending the whole match, so time and estimated damage are comparable in w(e);
         # it does not depend on the speeds, because t(e) and P(e) change in the same proportion.
-        # Speeds: on foot 10 km/h, motorcycle three times faster, helicopter 12 m/s and corridors
-        # 10 m/s. D0 = 30 s follows them: S(p) = C(p) / (1 + DT / D0) keeps the same towers when
-        # every DT is halved.
+        # Speeds: on foot 2.78 m/s (10 km/h), motorcycle three times faster (8.33 m/s), helicopter
+        # 12 m/s and corridors 10 m/s; the same values as the AI prompt and the JSON scenarios.
+        # D0 = 30 s follows them: S(p) = C(p) / (1 + DT / D0) keeps the same towers when every DT
+        # is halved.
         self._settings = Settings(
             k=5, do=30, hn=3, alpha=0.04, tp=30,
             budget=3000, beta=0.1, helicopterCost=200, helicopterSpeed=12,
             towerHeight=10, watchRadius=10, corridorVelocity=10,
-            footSpeed=10 * 1000 / 3600, motorcycleSpeed=10 * 1000 / 3600 * 3,
+            footSpeed=2.78, motorcycleSpeed=8.33,
         )
 
     # Getters and setters
@@ -188,13 +189,17 @@ class GameController:
     # Turn real time into fixed logical ticks and process the due simulation events.
     def update(self, realDelta):
         if self._scenarioRequest is not None and self._scenarioRequest.done():
+            success = False
             try:
                 success = self._scenarioRequest.result()
             except Exception:
-                success = False
+                self._errorMessage = ""
             self._scenarioRequest = None
-            if not success:
-                self._errorMessage = "Error generando con IA. Intente nuevamente."
+
+            # createWithAI leaves the real reason of the failure; only an unexpected error gets
+            # the generic message
+            if not success and not self._errorMessage:
+                self._errorMessage = "No se pudo generar el escenario con IA. Intenta de nuevo."
 
         # The convoy is prepared in the background while the "loading" screen is shown
         if self._convoyRequest is not None and self._convoyRequest.done():

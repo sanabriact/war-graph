@@ -53,6 +53,36 @@ class ResourceManager:
         self._errorMessage = ""
         return True
 
+    # Sell selected soldiers still waiting in the inventory and refund their full price.
+    # Validate the complete selection before changing money or inventory.
+    def sell(self, inventoryIndexes):
+        if not isinstance(inventoryIndexes, list) or not inventoryIndexes:
+            self._errorMessage = "Selecciona al menos un soldado disponible para vender."
+            return False
+
+        inventory = self._inventory
+        selectedIndexes = set()
+        refund = 0
+        for index in inventoryIndexes:
+            if type(index) is not int or index < 0 or index >= len(inventory):
+                self._errorMessage = "La selección contiene un soldado que ya no está disponible."
+                return False
+            if index in selectedIndexes:
+                self._errorMessage = "No se puede vender dos veces el mismo soldado."
+                return False
+            selectedIndexes.add(index)
+            refund += inventory[index].getCost()
+
+        remainingInventory = []
+        for index in range(len(inventory)):
+            if index not in selectedIndexes:
+                remainingInventory.append(inventory[index])
+
+        self._inventory = remainingInventory
+        self._availableMoney += refund
+        self._errorMessage = ""
+        return True
+
     # Promise amount to an operation that has just started (e.g. a helicopter flight): it moves
     # from available to reserved. Return True, or False with errorMessage and nothing changed.
     def reserve(self, amount):

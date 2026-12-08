@@ -187,15 +187,17 @@ class PanelRenderer:
             screen.blit(surface, surface.getRect(midtop=(box.centerx, y)))
             y += lineHeight
 
-    # Compact shop of the "deploy" phase: budget, one card per soldier kind, the inventory and
-    # the helicopter status. shopRows: kind -> top of its card; Game puts the "Comprar" button
-    # at the right of each card and the transport buttons below the helicopter status.
+    # Compact shop for deployment and play: budget, soldier cards, inventory and helicopter status.
+    # shopRows maps each kind to its card; Game positions the purchase and transport buttons.
     def drawShop(self, screen, panel, resourceManager, shopRows, inventoryTop, errorMessage,
-                 selectedSoldiers, selectedTower, deploymentManager, helicopterInfoY):
+                 selectedSoldiers, selectedTower, deploymentManager, helicopterInfoY, matchTime=None):
         screen.fill((30, 28, 42), panel)
         x = panel.left + 16
         cardWidth = panel.width - 32
-        screen.blit(self._titleFont.render("Tienda", True, (248, 237, 208)), (x, 20))
+        title = "Tienda"
+        if matchTime is not None:
+            title = "Partida · " + self.formatTime(matchTime)
+        screen.blit(self._titleFont.render(title, True, (248, 237, 208)), (x, 20))
 
         # Budget with its coin
         money = resourceManager.getAvailableMoney()

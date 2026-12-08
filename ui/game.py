@@ -290,6 +290,7 @@ class Game:
                 Button("buyInfantry", "Comprar", (panelX + panelWidth - 88, self._shopRows["infantry"] + 8, 80, 30)),
                 Button("buySniper", "Comprar", (panelX + panelWidth - 88, self._shopRows["sniper"] + 8, 80, 30)),
                 Button("buyArtillery", "Comprar", (panelX + panelWidth - 88, self._shopRows["artillery"] + 8, 80, 30)),
+                Button("sellSoldiers", "Vender selección", (panelX, self._inventoryTop + 144, panelWidth, 36)),
                 Button("orderFeet", "A pie", (panelX, self._orderButtonsY, 120, 44)),
                 Button("orderMotorcycle", "Moto", (panelX + 128, self._orderButtonsY, 120, 44)),
                 Button("orderHelicopter", "Helicóptero", (panelX, self._orderButtonsY + 52, panelWidth, 44)),
@@ -391,7 +392,7 @@ class Game:
                         break
 
     # Buttons of screenName that can be seen and clicked now. On the "game" screen it depends
-    # on the phase: the editor buttons while the map is built, the shop buttons in "deploy".
+    # on the phase: editor buttons while the map is built, operations during deployment or play.
     def _visibleButtons(self, screenName):
         buttons = self._buttons[screenName]
         if screenName != "game":
@@ -407,11 +408,13 @@ class Game:
             if phase == "edit" and button.id in editorButtons:
                 if button.id != "editMaze" or self._orchestrator.canEdit("MAZE"):
                     visible.append(button)
-            elif phase == "deploy" and button.id in shopButtons:
+            elif phase in ("deploy", "playing") and button.id in shopButtons:
                 visible.append(button)
-            elif phase == "deploy" and button.id in orderButtons:
+            elif phase in ("deploy", "playing") and button.id in orderButtons:
                 visible.append(button)
             elif phase == "deploy" and button.id == "startMatch":
+                visible.append(button)
+            elif phase in ("deploy", "playing") and button.id == "sellSoldiers":
                 visible.append(button)
         return visible
 
@@ -422,6 +425,7 @@ class Game:
 
     def _handleMapInput(self, event):
         if self._orchestrator.getPhase() == "playing":
+            self._handleDeployInput(event)
             return
 
         if self._orchestrator.getPhase() == "deploy":
@@ -629,6 +633,10 @@ class Game:
                 self._orchestrator.buySoldier("sniper")
             elif buttonId == "buyArtillery":
                 self._orchestrator.buySoldier("artillery")
+            elif buttonId == "sellSoldiers":
+                if self._orchestrator.sellSoldier(self._selectedSoldiers):
+                    self._selectedSoldiers = []
+                    self._selectedTower = None
             elif buttonId in orderTransports:
                 if self._orchestrator.orderTransport(
                         self._selectedSoldiers, self._selectedTower, orderTransports[buttonId]):
@@ -890,7 +898,17 @@ class Game:
         # After the editor: the planning result as a small message over the map and the shop on the right
         if self._orchestrator.getPhase() == "edit":
             self._panelRenderer.drawEditor(self._pixelTraductor, panel, self._orchestrator.getEditMode(), errorMessage)
-        elif self._orchestrator.getPhase() == "playing" or self._orchestrator.getPhase() == "finished":
+        elif self._orchestrator.getPhase() == "playing":
+            self._panelRenderer.drawShop(
+                self._pixelTraductor, panel, self._orchestrator.getResourceManager(),
+                shopRows=self._shopRows, inventoryTop=self._inventoryTop,
+                errorMessage=errorMessage, selectedSoldiers=self._selectedSoldiers,
+                selectedTower=self._selectedTower,
+                deploymentManager=self._orchestrator.getDeploymentManager(),
+                helicopterInfoY=self._helicopterInfoY,
+                matchTime=self._orchestrator.getElapsedMatchTime(),
+            )
+        elif self._orchestrator.getPhase() == "finished":
             self._panelRenderer.drawMatch(
                 self._pixelTraductor,
                 panel,

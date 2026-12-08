@@ -843,11 +843,16 @@ class GameController:
 
         return freeSlots - len(self._resourceManager.getInventory())
 
-    # --------- Commands called by the UI in the "deploy" phase ----------
+    # --------- Commands called by the UI during deployment and play ----------
     # Buy a soldier of kind ("infantry", "sniper" or "artillery"); it appears at the base.
     # Return True, or False with errorMessage and nothing changed.
     def buySoldier(self, kind):
-        if self._phase != "deploy" or self._resourceManager is None:
+        if self._phase not in ("deploy", "playing"):
+            self._errorMessage = "Solo puedes comprar soldados durante el despliegue o la partida."
+            return False
+
+        if self._resourceManager is None:
+            self._errorMessage = "No hay recursos disponibles para comprar soldados."
             return False
 
         soldierClasses = self._soldierClasses()
@@ -872,29 +877,36 @@ class GameController:
         self._errorMessage = ""
         return True
 
+    # Sell soldiers still waiting in the base inventory.
+    # ResourceManager validates the selection and applies the full refund atomically.
+    def sellSoldier(self, inventoryIndexes):
+        if self._phase not in ("deploy", "playing"):
+            self._errorMessage = "Solo puedes vender soldados durante el despliegue o la partida."
+            return False
+
+        if self._resourceManager is None:
+            self._errorMessage = "No hay un inventario disponible para vender soldados."
+            return False
+
+        result = self._resourceManager.sell(inventoryIndexes)
+        self._errorMessage = self._resourceManager.getErrorMessage()
+        return result
+
     # Send the soldiers at inventoryIndexes to towerLabel with transport ("feet", "motorcycle"
     # or "helicopter"). Return True, or False with errorMessage and nothing changed.
     def orderTransport(self, inventoryIndexes, towerLabel, transport):
-        if self._phase != "deploy" or self._deploymentManager is None:
-            self._errorMessage = "Los traslados solo se pueden ordenar durante el despliegue."
+        if self._phase not in ("deploy", "playing") or self._deploymentManager is None:
+            self._errorMessage = "Los traslados solo se pueden ordenar durante el despliegue o la partida."
             return False
 
         result = self._deploymentManager.orderTransport(inventoryIndexes, towerLabel, transport)
         self._errorMessage = self._deploymentManager.getErrorMessage()
         return result
 
-    # Begin the match only after every purchased soldier has reached a tower.
+    # Begin the match once at least one soldier is defending a tower.
     def startMatch(self):
         if self._phase != "deploy":
             self._errorMessage = "La partida solo se puede iniciar durante el despliegue."
-            return False
-
-        if self._resourceManager.getInventory():
-            self._errorMessage = "Todavía hay soldados en el inventario: envíalos a una torre."
-            return False
-
-        if self._deploymentManager.hasSoldiersTravelling():
-            self._errorMessage = "Espera a que todos los soldados lleguen a sus torres."
             return False
 
         soldiersInTowers = 0

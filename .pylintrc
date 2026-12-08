@@ -1,0 +1,5 @@
+# Pylint analyses the code without running it. pygame is written in C, so Pylint cannot see its
+# constants (SRCALPHA, KEYDOWN, K_i...) and reports them as missing (E1101 no-member) although the
+# game runs. Allowing Pylint to load the pygame extension removes those false alarms.
+[MAIN]
+extension-pkg-allow-list=pygame

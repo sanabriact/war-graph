@@ -92,7 +92,7 @@ class AIOrchestrator:
     # Build and return the user prompt sent to the model.
     # The map area is the one of the manual editor: about 238 x 168 m are visible at 4 px per metre,
     # so coordinates up to 230 x 160 m are drawn at the same scale and the effective ranges (at most
-    # 50 m) look and play the same in both modes. The maze is large enough for the convoy to cross
+    # 80 m) look and play the same in both modes. The maze is large enough for the convoy to cross
     # several intersections, so the reactive navigation and Dijkstra have routes to choose from.
     def buildPrompt(self, schema):
         return (

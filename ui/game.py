@@ -5,6 +5,7 @@ from functools import partial
 from ui.render.button import Button
 from ui.render.pixel_traductor import PixelTraductor
 from ui.render.map_renderer import MapRenderer
+from ui.render.menu_renderer import MenuRenderer
 from ui.render.number_input import NumberInput
 from ui.render.panel_renderer import PanelRenderer
 from ui.file_selector import FileSelector
@@ -36,6 +37,13 @@ class Game:
         mapArea = self._mapAreaRect()
         self._mapRenderer = MapRenderer({"font": self._pixelTraductor.font(20)}, mapArea.size, mapArea)
         self._panelRenderer = PanelRenderer(None, None, None)   # side panel and planning message
+        # Backdrop of "start", "newGame" and "settings", drawn with the pieces of the map and the panel sprites
+        self._menuRenderer = MenuRenderer(
+            parts=self._mapRenderer.getParts(),
+            icons=self._panelRenderer.getIcons(),
+            smallIcons=self._panelRenderer.getSmallIcons(),
+            tinyIcons=self._panelRenderer.getTinyIcons(),
+        )
         # Top of each card of the shop (panel of the "deploy" phase); its "Comprar" button goes on the right
         self._shopRows = {"infantry": 110, "sniper": 162, "artillery": 214}
         self._inventoryTop = 278           # inventory of the shop, under the cards
@@ -215,6 +223,12 @@ class Game:
 
     def setPanelRenderer(self, panelRenderer):
         self._panelRenderer = panelRenderer
+
+    def getMenuRenderer(self):
+        return self._menuRenderer
+
+    def setMenuRenderer(self, menuRenderer):
+        self._menuRenderer = menuRenderer
 
     def getDragStart(self):
         return self._dragStart
@@ -781,18 +795,23 @@ class Game:
         self._pixelTraductor.fill((30, 30, 30))
 
         if self._currentScreen == "start":
-            self._drawTitle("WarGraph")
+            self._drawMenuBackground()
+            self._drawTitle("WarGraph", subtitle="Defiende las torres y detén al convoy enemigo")
+            self._menuRenderer.drawVersus(self._pixelTraductor, self._font, (self._dimensions[0] // 2, 276))
         elif self._currentScreen == "loading":
             self._drawLoading()
         elif self._currentScreen == "result":
             self._drawResult()
         elif self._currentScreen == "newGame":
+            self._drawMenuBackground()
             self._drawTitle("Nueva Partida")
             errorMessage = self._orchestrator.getErrorMessage()
             if errorMessage:
-                self._panelRenderer.drawMessageBox(self._pixelTraductor, errorMessage,
+                # Under the card of the menu, with a small gap
+                self._panelRenderer.drawMessageBox(self._pixelTraductor, errorMessage, top=514,
                                                    topRight=self._orchestrator.getScenarioSource() == "ai")
         elif self._currentScreen == "settings":
+            self._drawMenuBackground()
             self._drawTitle("Configuración")
             for numberInput in self._settingsInputs:
                 self._drawNumberInput(numberInput)
@@ -994,9 +1013,39 @@ class Game:
             if errorMessage:
                 self._panelRenderer.drawMessageBox(self._pixelTraductor, errorMessage, area=area, alignBottom=True)
 
-    def _drawTitle(self, text):
-        surface = self._titleFont.render(text, True, (230, 230, 230))
-        self._pixelTraductor.blit(surface, surface.getRect(center=(self._dimensions[0] // 2, 150)))
+    # Title of a menu screen in the style of the backdrop, with an optional subtitle under its divider.
+    def _drawTitle(self, text, subtitle=""):
+        centerX = self._dimensions[0] // 2
+        self._menuRenderer.drawTitle(self._pixelTraductor, self._titleFont, text, (centerX, 150))
+
+        if subtitle:
+            surface = self._messageFont.render(subtitle, True, (224, 221, 215))
+            self._pixelTraductor.blit(surface, surface.getRect(center=(centerX, 222)))
+
+    # Animated tactical map of the menus and the card that keeps the title and the controls readable.
+    def _drawMenuBackground(self):
+        self._menuRenderer.draw(self._pixelTraductor, pygame.time.get_ticks() / 1000)
+        self._menuRenderer.drawPanel(self._pixelTraductor, self._menuPanelRect())
+
+    # Card behind the title and the controls of the current menu screen: the title band joined with
+    # its buttons and, on "settings", with every field and the label drawn to its left.
+    def _menuPanelRect(self):
+        panel = pygame.Rect(0, 88, 520, 128)
+        panel.centerx = self._dimensions[0] // 2
+        for button in self._buttons[self._currentScreen]:
+            panel.union_ip(button.rect)
+
+        if self._currentScreen == "settings":
+            for numberInput in self._settingsInputs:
+                rect = numberInput.getRect()
+                labelWidth = self._messageFont.size(numberInput.getLabel())[0]
+                labelLeft = rect.left - 20 - labelWidth
+                panel.union_ip(pygame.Rect(labelLeft, rect.top, rect.right - labelLeft, rect.height))
+
+        # Room around the content, and more under the last row of controls
+        panel = panel.inflate(64, 0)
+        panel.height += 28
+        return panel
 
     # Draw an error message in red under the buttons.
     def _drawErrorMessage(self, text):

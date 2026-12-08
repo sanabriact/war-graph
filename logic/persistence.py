@@ -251,8 +251,8 @@ class Persistence:
 
             # ELEVATED positions store their height and watch radius explicitly. Their limits keep the
             # ranges proportional to the map: with beta <= 0.1 and z <= 15 m the longest effective
-            # range is the sniper one, 20 * (1 + 0.1 * 15) = 50 m, and a position does not watch
-            # corridors farther than that, which no soldier could reach.
+            # range is the sniper one, 32 * (1 + 0.1 * 15) = 80 m, and with RV <= 50 m a position
+            # never watches corridors that no soldier could reach.
             if graphType == "ELEVATED":
                 height = vertex.get("height")
                 if not Persistence._isFiniteNumber(height) or not 0 <= height <= 15:

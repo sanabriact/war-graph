@@ -55,7 +55,7 @@ Una partida tiene cinco fases:
 - **Planificación automática de torres** con Prim, tiempos sobre el árbol y la puntuación `S(p)`.
 - **Tienda e inventario:** se compran tres tipos de soldado. Los soldados que siguen en la base se pueden vender por su precio completo.
 - **Tres medios de transporte:** a pie, en moto y en helicóptero. Las motos desgastan los puentes, los puentes caen y se reconstruyen después de un tiempo `tp`.
-- **Traslados entre torres** durante el despliegue y la partida. Además, cada segundo el juego reasigna automáticamente un soldado hacia la torre que vigila el corredor donde está el convoy.
+- **Traslados entre torres** durante el despliegue y la partida. Además, cada vez que el convoy elige su ruta, cada torre cuyos soldados ya no alcanzan esa ruta envía en moto, como máximo, un viaje con uno o dos soldados hacia la torre donde atacarían más tiempo al convoy, siempre que lleguen antes de que pase.
 - **Convoy con navegación reactiva.** El peligro de cada corredor se recalcula en cada intersección y el panel explica por qué el convoy eligió su ruta.
 - **Combate visual:** trazadoras, disparos de francotirador, proyectiles en parábola con explosión, daño flotante, recompensas y barra de resistencia del convoy.
 - **Simulación determinista** con reloj lógico de paso fijo y eventos ordenados por `(tiempo, prioridad, secuencia)`.
@@ -390,9 +390,9 @@ En cada tick de la partida, cada soldado cuyo `Ref` alcanza la posición del con
 | `bridgeRebuilt` | 0 | `DeploymentManager` | Repara el puente y reintenta los viajes en espera |
 | `tripEdgeEnd` | 1 | `DeploymentManager` | Un viaje por tierra termina una arista |
 | `flightLegEnd` | 1 | `DeploymentManager` | El helicóptero termina un tramo |
-| `autoReassign` | 1 | `GameController` | Reasignación automática de un soldado (cada 1 s) |
 | `combatUpdate` | 2 | `GameController` → `ConvoyManager` | Resuelve los ataques (en cada tick de la partida) |
 | `convoyEdgeEnd` | 3 | `ConvoyManager` | El convoy llega a una intersección y decide la siguiente ruta |
+| `convoyRouteChosen` | 3 | `DeploymentManager` | Con la ruta prevista del convoy, adelanta en moto a los soldados que ya no la alcanzan |
 | `matchTimeLimit` | 4 | `GameController` | Victoria por resistencia a los 300 s |
 
 Las prioridades fijan el orden dentro del mismo instante: primero llegan las tropas, después se resuelven los ataques y al final se mueve el convoy.

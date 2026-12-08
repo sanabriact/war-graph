@@ -20,7 +20,6 @@ class TowerPlanner:
         self._treeTimes = {}                  # label -> DT(B, label), only vertexes reachable from the base
         self._watchedCorridors = {}           # candidate label -> list of GM edges it watches
         self._towerLabels = []                # chosen towers, in the order of the rounds
-        self._towerUtilities = {}              # existing S(p) score captured when each tower is chosen
         self._coveredCorridors = set()        # GM edges watched by the chosen towers
 
     def getElevatedGraph(self):
@@ -77,12 +76,6 @@ class TowerPlanner:
     def setTowerLabels(self, towerLabels):
         self._towerLabels = towerLabels
 
-    def getTowerUtilities(self):
-        return self._towerUtilities
-
-    def setTowerUtilities(self, towerUtilities):
-        self._towerUtilities = towerUtilities
-
     def getCoveredCorridors(self):
         return self._coveredCorridors
 
@@ -92,7 +85,6 @@ class TowerPlanner:
     # Run the whole planning. Return "" if it worked, otherwise the error message.
     def plan(self):
         self._towerLabels = []
-        self._towerUtilities = {}
         self._coveredCorridors = set()
 
         self._baseLabel = self._findBase()
@@ -173,7 +165,6 @@ class TowerPlanner:
                 break
 
             self._towerLabels.append(bestLabel)
-            self._towerUtilities[bestLabel] = bestScore
             for corridor in self._watchedCorridors[bestLabel]:
                 self._coveredCorridors.add(corridor)
 

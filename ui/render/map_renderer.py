@@ -180,10 +180,15 @@ class MapRenderer:
                 coordinates = movePreview[1]
             positions[label] = self.toScreen(coordinates, scale)
 
+        # Once the towers are chosen, only they keep their watch radius, and the positions that were
+        # not chosen (NORMAL and CANDIDATE) lose their name
+        towersChosen = layer == "ELEVATED" and len(graph.getVertexesByType("TOWER")) > 0
+
         # Elevated graph: watch radius RV of every position that can hold a tower
         if layer == "ELEVATED":
             for label, node in nodes.items():
-                self._drawWatchRadius(screen, positions[label], node, scale)
+                if not towersChosen or node.getType() == "TOWER":
+                    self._drawWatchRadius(screen, positions[label], node, scale)
 
         for edge in graph.getEdges():
             a, b = edge.getLabels()
@@ -198,7 +203,8 @@ class MapRenderer:
             )
 
         for label, node in nodes.items():
-            self._drawVertex(screen, positions[label], label, node.getType(), layer)
+            showCaption = not towersChosen or node.getType() not in ("NORMAL", "CANDIDATE")
+            self._drawVertex(screen, positions[label], label, node.getType(), layer, showCaption)
 
     # Watchtowers of the match: the dotted circle of the greatest effective range Ref (brighter while
     # the convoy is inside it), the tower sprite, the soldiers behind its battlements looking at the
@@ -710,7 +716,8 @@ class MapRenderer:
             screen.circle((44, 37, 40), middle, 4)
             screen.circle((245, 240, 225), middle, 2)
 
-    def _drawVertex(self, screen, pos, label, role, layer):
+    # showCaption: False hides the label of the vertex, but not its marker.
+    def _drawVertex(self, screen, pos, label, role, layer, showCaption):
         x, y = pos
         if role == "TOWER" and layer == "ELEVATED":
             self._drawCaption(screen, pos, label + " · " + role)
@@ -727,10 +734,11 @@ class MapRenderer:
         else:
             screen.rect(color, (x - 6, y - 6, 12, 12))
             screen.fill((77, 87, 92), (x - 2, y - 2, 4, 6))
-        caption = label
-        if role != "NORMAL":
-            caption = f"{label} · {role}"
-        self._drawCaption(screen, pos, caption)
+        if showCaption:
+            caption = label
+            if role != "NORMAL":
+                caption = f"{label} · {role}"
+            self._drawCaption(screen, pos, caption)
 
     # Label of a vertex, under it and inside the map.
     def _drawCaption(self, screen, pos, caption):

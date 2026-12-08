@@ -1,4 +1,4 @@
-from math import dist
+from math import dist, sqrt
 
 from logic.trip import Trip
 
@@ -12,13 +12,15 @@ from logic.trip import Trip
 # each tower as many soldiers as fit there, takes the rest to the nearest tower with free places
 # and goes back to the base. It does not use bridges. Its cost is reserved when the flight is
 # ordered and charged when it is back at the base.
+# Reassignment: every time the convoy chooses its route ("convoyRouteChosen"), each tower whose
+# idle soldiers no longer reach that route sends at most one motorcycle ahead of the convoy.
 class DeploymentManager:
     def __init__(self, elevatedGraph, towers, resourceManager, eventManager, clock, settings, baseLabel, helicopter,
                  byFoot, motorcycle):
         self._elevatedGraph = elevatedGraph      # Ge, the soldiers travel over all of it
         self._towers = towers                    # list of Tower
         self._resourceManager = resourceManager  # inventory of the soldiers waiting at the base
-        self._eventManager = eventManager        # "tripEdgeEnd" and "bridgeRebuilt" events
+        self._eventManager = eventManager        # "tripEdgeEnd", "bridgeRebuilt" and "flightLegEnd" events
         self._clock = clock
         self._settings = settings                # tp, time to rebuild a bridge
         self._baseLabel = baseLabel              # every ground trip starts at the base
@@ -181,7 +183,7 @@ class DeploymentManager:
         return True
 
     # Move soldiers already occupying one tower to another using the ground-trip flow.
-    def moveSoldiers(self, soldiers, originLabel, destinationLabel, transport="automatic"):
+    def moveSoldiers(self, soldiers, originLabel, destinationLabel, transport):
         if not isinstance(soldiers, list) or not soldiers:
             self._errorMessage = "Selecciona soldados de una torre para trasladarlos."
             return False
@@ -205,8 +207,6 @@ class DeploymentManager:
                 return False
             selected.add(soldier)
 
-        if transport == "automatic":
-            transport = self._fastestGroundTransport(originLabel, destinationLabel)
         if transport not in ("feet", "motorcycle"):
             self._errorMessage = "El traslado entre torres debe ser a pie o en motocicleta."
             return False
@@ -243,24 +243,6 @@ class DeploymentManager:
             if trip.getState() != "arrived" and soldier in trip.getSoldiers():
                 return True
         return False
-
-    # Pick the available ground mode with the shorter Dijkstra time.
-    def _fastestGroundTransport(self, originLabel, destinationLabel):
-        fastest = None
-        fastestTime = None
-        for transport in ("feet", "motorcycle"):
-            try:
-                distances, route = self._elevatedGraph.dijkstra(originLabel, destinationLabel,
-                                                                 weightKey=transport)
-            except (KeyError, ValueError):
-                route = []
-                distances = {}
-            if route:
-                travelTime = distances[destinationLabel][1]
-                if fastest is None or travelTime < fastestTime:
-                    fastest = transport
-                    fastestTime = travelTime
-        return fastest
 
     # Helicopter flight with the selected soldiers to tower (already validated by orderTransport).
     # Checks: helicopter on the ground, uses left, money for the flight and free places: the
@@ -420,6 +402,7 @@ class DeploymentManager:
             "tripEdgeEnd": self._onEdgeEnd,
             "bridgeRebuilt": self._onBridgeRebuilt,
             "flightLegEnd": self._onFlightLegEnd,
+            "convoyRouteChosen": self._onConvoyRouteChosen,
         }
         handler = eventHandlers.get(event.getEventType())
         if handler is not None:
@@ -560,6 +543,116 @@ class DeploymentManager:
     # Ref follows the agreed rule: Ref = Rbase * (1 + beta * z).
     def _effectiveRange(self, soldier, tower):
         return soldier.getRange() * (1 + self._settings.getBeta() * tower.getHeight())
+
+    # The convoy chose its route at eventTime. schedule: [startPoint, endPoint, startTime, endTime]
+    # of every planned corridor up to the exit. An idle soldier cannot reach the rest of that route
+    # from its tower. Towers whose best idle soldier has the longest Ref choose first, because they
+    # compete for the free places of the destinations; ties by label.
+    def _onConvoyRouteChosen(self, schedule, eventTime):
+        origins = []
+        for tower in sorted(self._towers, key=lambda tower: tower.getVertexLabel()):
+            idleSoldiers = []
+            for soldier in tower.getSoldiers():
+                if self._expectedDamage(soldier, tower, eventTime, schedule) == 0:
+                    idleSoldiers.append(soldier)
+
+            if idleSoldiers:
+                # Python sorts are stable, so soldiers with the same Ref keep their slot order
+                idleSoldiers.sort(key=lambda soldier: soldier.getEffectiveRange(), reverse=True)
+                origins.append([tower, idleSoldiers])
+
+        origins.sort(key=lambda origin: origin[1][0].getEffectiveRange(), reverse=True)
+
+        for tower, idleSoldiers in origins:
+            self._sendAhead(tower, idleSoldiers, schedule, eventTime)
+
+    # One motorcycle trip from origin: the idle soldier with the longest Ref that can still attack
+    # the convoy somewhere goes to the tower where it would deal the most damage. The next idle
+    # soldiers, by Ref, ride with it while the motorcycle and the destination have places and they
+    # would also attack there. Nothing is sent when no idle soldier can attack anywhere.
+    def _sendAhead(self, origin, idleSoldiers, schedule, eventTime):
+        arrivals = self._motorcycleArrivals(origin, eventTime)
+
+        for index in range(len(idleSoldiers)):
+            destination = self._bestDestination(idleSoldiers[index], arrivals, schedule)
+            if destination is not None:
+                arrivalTime = arrivals[destination.getVertexLabel()]
+                passengers = [idleSoldiers[index]]
+
+                for companion in idleSoldiers[index + 1:]:
+                    hasPlace = (len(passengers) < self._motorcycle.getCapacity() and
+                                len(passengers) < destination.getFreeSlots())
+                    if hasPlace and self._expectedDamage(companion, destination, arrivalTime, schedule) > 0:
+                        passengers.append(companion)
+
+                self.moveSoldiers(passengers, origin.getVertexLabel(), destination.getVertexLabel(),
+                                  transport="motorcycle")
+                return
+
+    # Logical time when a motorcycle leaving origin at eventTime reaches every other tower with free
+    # places, with Dijkstra over the motorcycle times of Ge. Towers without a route are left out.
+    def _motorcycleArrivals(self, origin, eventTime):
+        distances, _ = self._elevatedGraph.dijkstra(origin.getVertexLabel(), None, weightKey="motorcycle")
+
+        arrivals = {}
+        for tower in self._towers:
+            label = tower.getVertexLabel()
+            travelTime = distances[label][1]
+            if tower is not origin and tower.getFreeSlots() > 0 and travelTime != float("inf"):
+                arrivals[label] = eventTime + travelTime
+        return arrivals
+
+    # Tower of arrivals where soldier would deal the most damage to the convoy, or None when it
+    # would not attack in any of them. Ties by label.
+    def _bestDestination(self, soldier, arrivals, schedule):
+        bestTower = None
+        bestDamage = 0
+        for label in sorted(arrivals):
+            tower = self.findTower(label)
+            damage = self._expectedDamage(soldier, tower, arrivals[label], schedule)
+            if damage > bestDamage:
+                bestTower = tower
+                bestDamage = damage
+        return bestTower
+
+    # Damage soldier would deal from tower to the convoy following schedule, attacking from
+    # readyTime on: damage * frequency for every second the convoy stays within its Ref there.
+    def _expectedDamage(self, soldier, tower, readyTime, schedule):
+        towerCoordinates = self._elevatedGraph.getVertexes()[tower.getVertexLabel()].getCoordinates()
+        effectiveRange = self._effectiveRange(soldier, tower)
+
+        timeInRange = 0
+        for enterTime, leaveTime in self._rangeWindows(towerCoordinates, effectiveRange, schedule):
+            attackStart = max(enterTime, readyTime)
+            if leaveTime > attackStart:
+                timeInRange += leaveTime - attackStart
+        return timeInRange * soldier.getDamage() * soldier.getFrequency()
+
+    # [enterTime, leaveTime] of every planned corridor while the convoy is at a distance of at most
+    # radius from center. The convoy moves in a straight line at constant speed inside a corridor,
+    # so the instants are the roots of |start + s * (end - start) - center|^2 = radius^2, s in [0, 1].
+    def _rangeWindows(self, center, radius, schedule):
+        windows = []
+        for startPoint, endPoint, startTime, endTime in schedule:
+            directionX = endPoint[0] - startPoint[0]
+            directionY = endPoint[1] - startPoint[1]
+            offsetX = startPoint[0] - center[0]
+            offsetY = startPoint[1] - center[1]
+
+            a = directionX * directionX + directionY * directionY
+            b = 2 * (offsetX * directionX + offsetY * directionY)
+            c = offsetX * offsetX + offsetY * offsetY - radius * radius
+            discriminant = b * b - 4 * a * c
+
+            # The validation forbids corridors of length 0, so a > 0
+            if discriminant >= 0:
+                root = sqrt(discriminant)
+                enterProgress = max((-b - root) / (2 * a), 0)
+                leaveProgress = min((-b + root) / (2 * a), 1)
+                if enterProgress <= leaveProgress:
+                    duration = endTime - startTime
+                    windows.append([startTime + enterProgress * duration, startTime + leaveProgress * duration])
+        return windows
 
     # Tower standing at the elevated vertex label, or None. GameController also uses it.
     def findTower(self, label):

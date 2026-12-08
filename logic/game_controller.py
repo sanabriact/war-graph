@@ -246,11 +246,6 @@ class GameController:
                 self._finishMatch("elimination", eventTime)
         elif event.getEventType() == "matchTimeLimit":
             self._finishMatch("survival", eventTime)
-        elif event.getEventType() == "autoReassign":
-            self._autoReassign(eventTime)
-            if self._phase == "playing":
-                self._eventManager.schedule(time=round(eventTime + 1, 10), priority=1,
-                                            eventType="autoReassign", data=None)
         else:
             self._convoyManager.handleEvent(event)
             if self._convoyManager.getExitReached():
@@ -987,49 +982,8 @@ class GameController:
         self._phase = "playing"
         self._matchStartTime = self._clock.getCurrentTime()
         self._convoyManager.start(self._matchStartTime)
-        self._eventManager.schedule(time=round(self._matchStartTime + 1, 10), priority=1,
-                                    eventType="autoReassign", data=None)
         self._eventManager.schedule(time=round(self._matchStartTime + 300, 10), priority=4,
                                     eventType="matchTimeLimit", data=None)
-
-    # Reassign one soldier when the current corridor is covered by a different planned tower.
-    def _autoReassign(self, eventTime):
-        if self._phase != "playing" or self._towerPlanner is None or self._deploymentManager is None:
-            return
-
-        currentCorridor = self._convoy.getCurrentCorridor()
-        if currentCorridor is None:
-            return
-
-        watchedCorridors = self._towerPlanner.getWatchedCorridors()
-        towerUtilities = self._towerPlanner.getTowerUtilities()
-        destinationLabel = None
-        destinationUtility = None
-        for label in self._towerPlanner.getTowerLabels():
-            if currentCorridor in watchedCorridors.get(label, []):
-                destination = self._deploymentManager.findTower(label)
-                utility = towerUtilities.get(label, 0)
-                if (destination is not None and destination.getFreeSlots() > 0 and
-                        (destinationLabel is None or utility > destinationUtility)):
-                    destinationLabel = label
-                    destinationUtility = utility
-
-        if destinationLabel is None:
-            return
-
-        for origin in self._towers:
-            originLabel = origin.getVertexLabel()
-            originUtility = towerUtilities.get(originLabel, 0)
-            if (originLabel != destinationLabel and
-                    currentCorridor not in watchedCorridors.get(originLabel, []) and
-                    destinationUtility > originUtility):
-                for soldier in origin.getSoldiers():
-                    if not self._deploymentManager.isSoldierTravelling(soldier):
-                        moved = self._deploymentManager.moveSoldiers(
-                            [soldier], originLabel, destinationLabel, transport="automatic")
-                        if moved:
-                            self._errorMessage = ""
-                            return
 
     # A tower is full when occupants and reserved places reach its capacity.
     # Towers exist only after finishMap, together with the DeploymentManager.

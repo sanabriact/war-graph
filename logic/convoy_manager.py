@@ -11,13 +11,14 @@ from math import dist
 # that route. Every corridor ends with a "convoyEdgeEnd" event at start + t(e), so the convoy never
 # changes direction inside a corridor. Going back to the previous vertex is only allowed when no
 # other first move reaches the exit. When a live machine reaches the exit, exitReached is True.
+# Every decision also schedules a "convoyRouteChosen" event with the planned crossings of the route.
 class ConvoyManager:
     def __init__(self, mazeGraph, elevatedGraph, towers, convoy, eventManager, settings, exitLabel):
         self._mazeGraph = mazeGraph              # Gm, where the convoy moves
         self._elevatedGraph = elevatedGraph      # Ge, only to read the coordinates of the towers
         self._towers = towers                    # list of Tower; their soldiers are the active defences
         self._convoy = convoy                    # models.convoy.convoy.Convoy
-        self._eventManager = eventManager        # "convoyEdgeEnd" events
+        self._eventManager = eventManager        # "convoyEdgeEnd" and "convoyRouteChosen" events
         self._settings = settings                # alpha, the time penalty per unit of estimated damage
         self._exitLabel = exitLabel              # label of the OUT vertex of Gm
         self._exitReached = False                # True when a live machine reaches the exit
@@ -181,6 +182,38 @@ class ConvoyManager:
         self._convoy.setRoute(route)
         self._lastDecision = self._describeDecision(route, distances[self._exitLabel][1], avoidedLabel)
         self._scheduleCorridor(edge, startTime)
+
+        # DeploymentManager reads the planned route to send idle soldiers ahead of the convoy.
+        # Same time and priority as the arrival, so it runs right after the decision.
+        self._eventManager.schedule(
+            time=startTime,
+            priority=3,
+            eventType="convoyRouteChosen",
+            data=self._routeSchedule(route, startTime),
+        )
+
+    # Planned crossings of route from startTime as simple data: [startPoint, endPoint, startTime,
+    # endTime] of every corridor, with the corridor of least weight between each pair of vertexes.
+    # Later decisions may change the route, so it is only a forecast.
+    def _routeSchedule(self, route, startTime):
+        vertexes = self._mazeGraph.getVertexes()
+        schedule = []
+        corridorStart = startTime
+
+        for index in range(len(route) - 1):
+            edge = self._mazeGraph.getLightestEdgeBetween(route[index], route[index + 1], "convoyWeight")
+            corridorEnd = corridorStart + self._travelTime(edge)
+            startPoint = vertexes[route[index]].getCoordinates()
+            endPoint = vertexes[route[index + 1]].getCoordinates()
+
+            schedule.append([
+                [startPoint[0], startPoint[1]],
+                [endPoint[0], endPoint[1]],
+                corridorStart,
+                corridorEnd,
+            ])
+            corridorStart = corridorEnd
+        return schedule
 
     # Best route from currentLabel to the exit whose first move does not go to previousLabel:
     # Dijkstra with the corridors between both vertexes unavailable for a moment. A Dijkstra route

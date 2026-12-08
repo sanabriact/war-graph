@@ -6,7 +6,7 @@ class Settings:
         self._k = k                             # config_towers: max number of towers
         self._do = do                            # config_score_time: D0, reference time in S(p)
         self._hn = hn                            # config_helicopter_uses: times the helicopter can be used
-        self._alpha = alpha                      # config_evading_damage_time: time the convoy is willing to lose to avoid damage
+        self._alpha = alpha                      # config_evading_damage_time: seconds the convoy is willing to lose per HP of estimated damage
         self._tp = tp                            # config_bridges_reconstruction_time: time to rebuild a bridge
         self._budget = budget                    # config_budget: coins at the start of the game
         self._beta = beta                        # config_beta: height factor of Ref = Rbase * (1 + beta * z)

@@ -1,5 +1,5 @@
 import json
-from math import isfinite
+from math import dist, isfinite
 from sys import float_info
 
 from structures.edge import Edge
@@ -144,9 +144,11 @@ class Persistence:
             "config_evading_damage_time": (lambda value: value >= 0, "mayor o igual a 0"),
             "config_bridges_reconstruction_time": (lambda value: value > 0, "mayor que 0"),
             "config_budget": (lambda value: value >= 0, "mayor o igual a 0"),
-            "config_beta": (lambda value: value >= 0, "mayor o igual a 0"),
+            # With z <= 15 m, Ref = Rbase * (1 + beta * z) stays at most 2.5 * Rbase
+            "config_beta": (lambda value: 0 <= value <= 0.1, "mayor o igual a 0 y menor o igual a 0.1"),
             "config_helicopter_cost": (lambda value: value >= 0, "mayor o igual a 0"),
-            "config_helicopter_speed": (lambda value: value > 0, "mayor que 0"),
+            # Capped near twice the default motorcycle speed, so flights do not cross the map in seconds
+            "config_helicopter_speed": (lambda value: 0 < value <= 8, "mayor que 0 y menor o igual a 8"),
             "config_feet_speed": (lambda value: value > 0, "mayor que 0"),
             "config_motorcycle_speed": (lambda value: value > 0, "mayor que 0"),
         }
@@ -238,15 +240,20 @@ class Persistence:
                 return graphType + ": el \"type\" de \"" + label + "\" debe ser un solo texto, no una lista."
             typeCount[vertexType] = typeCount.get(vertexType, 0) + 1
 
-            # ELEVATED positions store their height and watch radius explicitly.
+            # ELEVATED positions store their height and watch radius explicitly. Their limits keep the
+            # ranges proportional to the map: with beta <= 0.1 and z <= 15 m the longest effective
+            # range is the sniper one, 20 * (1 + 0.1 * 15) = 50 m, and a position does not watch
+            # corridors farther than that, which no soldier could reach.
             if graphType == "ELEVATED":
                 height = vertex.get("height")
-                if not Persistence._isFiniteNumber(height) or height < 0:
-                    return graphType + ": el \"height\" de \"" + label + "\" debe ser un número mayor o igual a 0."
+                if not Persistence._isFiniteNumber(height) or not 0 <= height <= 15:
+                    return (graphType + ": el \"height\" de \"" + label +
+                            "\" debe ser un número mayor o igual a 0 y menor o igual a 15.")
 
                 watchRadius = vertex.get("watch_radius")
-                if not Persistence._isFiniteNumber(watchRadius) or watchRadius <= 0:
-                    return graphType + ": el \"watch_radius\" de \"" + label + "\" debe ser un número mayor que 0."
+                if not Persistence._isFiniteNumber(watchRadius) or not 0 < watchRadius <= 50:
+                    return (graphType + ": el \"watch_radius\" de \"" + label +
+                            "\" debe ser un número mayor que 0 y menor o igual a 50.")
 
         # MAZE: one IN and one OUT. ELEVATED: one BASE and typed positions.
         if graphType == "MAZE":
@@ -278,23 +285,23 @@ class Persistence:
             if edgeGroup.keys() != {"graph_type", "edges_list"}:
                 return "Cada grupo de aristas debe contener únicamente graph_type y edges_list."
             graphTypes.append(edgeGroup["graph_type"])
-        # Labels of each graph; node1 and node2 must be one of them.
+        # Coordinates of each graph by label; node1 and node2 must be one of its labels.
         # In MAZE, also remember the labels of the entry (IN) and the exit (OUT).
-        labelsByGraph = {}
+        coordinatesByGraph = {}
         entryLabel = ""
         exitLabel = ""
         for graph in data["graphs"]:
-            labels = set()
+            coordinates = {}
             for vertex in graph["vertexes"]:
-                labels.add(vertex["label"])
+                coordinates[vertex["label"]] = vertex["coordinates"]
 
                 if graph["type"] == "MAZE" and vertex["type"] == "IN":
                     entryLabel = vertex["label"]
                 elif graph["type"] == "MAZE" and vertex["type"] == "OUT":
                     exitLabel = vertex["label"]
-            labelsByGraph[graph["type"]] = labels
+            coordinatesByGraph[graph["type"]] = coordinates
 
-        if sorted(graphTypes) != sorted(labelsByGraph):
+        if sorted(graphTypes) != sorted(coordinatesByGraph):
             return "\"edges\" debe contener un grupo por cada grafo presente en \"graphs\"."
 
         for edgeGroup in edges:
@@ -303,7 +310,7 @@ class Persistence:
             if not isinstance(edgesList, list):
                 return graphType + ": \"edges_list\" debe ser una lista de aristas."
             for edge in edgesList:
-                errorMessage = Persistence._validateEdge(edge, graphType, labelsByGraph[graphType])
+                errorMessage = Persistence._validateEdge(edge, graphType, coordinatesByGraph[graphType])
                 if errorMessage:
                     return errorMessage
 
@@ -314,7 +321,7 @@ class Persistence:
             if graphType == "MAZE":
                 if entryLabel == exitLabel:
                     return "MAZE: IN y OUT deben ser vértices diferentes."
-                if not Persistence._hasPath(labelsByGraph[graphType], edgesList, entryLabel, exitLabel):
+                if not Persistence._hasPath(coordinatesByGraph[graphType], edgesList, entryLabel, exitLabel):
                     return "MAZE: no existe un camino entre la entrada (IN) y la salida (OUT)."
         return ""
 
@@ -339,10 +346,11 @@ class Persistence:
         _, path = graph.dijkstra(entryLabel, exitLabel, weightKey="length")
         return bool(path)
 
-    # One edge: both nodes are labels of its graph. The graph is undirected.
+    # One edge: both nodes are labels of its graph (keys of coordinates). The graph is undirected.
+    # The game derives the length from the coordinates of both nodes, as the manual editor does.
     # MAZE corridor: length and velocity. ELEVATED times come from the global settings.
     @staticmethod
-    def _validateEdge(edge, graphType, labels):
+    def _validateEdge(edge, graphType, coordinates):
         if not isinstance(edge, dict) or "node1" not in edge or "node2" not in edge:
             return graphType + ": cada arista debe ser un objeto con \"node1\" y \"node2\", sin listas anidadas."
 
@@ -356,11 +364,15 @@ class Persistence:
 
         for key in ("node1", "node2"):
             node = edge.get(key)
-            if not isinstance(node, str) or node not in labels:
+            if not isinstance(node, str) or node not in coordinates:
                 return graphType + ": \"" + key + "\" = " + str(node) + " no es el label de un vértice de " + graphType + "."
         edgeName = graphType + ": en la arista " + edge["node1"] + " - " + edge["node2"]
         if edge["node1"] == edge["node2"]:
             return edgeName + ", una arista no puede conectar un vértice consigo mismo."
+
+        distance = dist(coordinates[edge["node1"]], coordinates[edge["node2"]])
+        if not isfinite(distance) or distance <= 0:
+            return edgeName + ", la distancia entre sus vértices debe ser positiva y finita."
 
         if graphType == "MAZE":
             for key in ("resistance", "times", "edge_type"):
@@ -371,6 +383,10 @@ class Persistence:
                 value = edge.get(key)
                 if not Persistence._isFiniteNumber(value) or value <= 0:
                     return edgeName + ", \"" + key + "\" debe ser un número mayor que 0."
+
+            # Similar velocities keep the pace of the convoy consistent between corridors
+            if not 3 <= edge["velocity"] <= 6:
+                return edgeName + ", \"velocity\" debe estar entre 3 y 6 m/s."
             return ""
 
         length = edge.get("length")

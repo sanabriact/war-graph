@@ -39,7 +39,6 @@ class GameController:
         self._scenario = None                    # dictionary of the last valid scenario (AI or JSON)
         self._scenarioSource = "manual"
         self._manualConvoy = {"tanks": 20, "trucks": 20, "robots": 20}
-        self._editorEdges = set()                # edges whose weights the editor derived from geometry
         self._editMode = "select"
         self._phase = "edit"                     # edit -> deploy -> loading -> playing -> finished
         self._towerPlanner = None                # result of the tower planning (logic.tower_planner.TowerPlanner)
@@ -49,10 +48,12 @@ class GameController:
         self._convoyManager = None               # movement of the convoy during the match
         self._matchResult = ""                   # set when elimination, escape or the time limit ends the match
         self._matchEndTime = None                # logical time when the match ended
-        # Configurable values of the game, starting with the default ones
+        # Configurable values of the game, starting with the default ones.
+        # alpha = 300 s of match / 7000 HP of the default convoy: losing the whole convoy weighs
+        # as much as spending the whole match, so time and estimated damage are comparable in w(e).
         self._settings = Settings(
-            k=5, do=60, hn=3, alpha=10, tp=30,
-            budget=3000, beta=0.1, helicopterCost=200, helicopterSpeed=10,
+            k=5, do=60, hn=3, alpha=0.04, tp=30,
+            budget=3000, beta=0.1, helicopterCost=200, helicopterSpeed=6,
             towerHeight=10, watchRadius=10, corridorVelocity=5,
             footSpeed=5 * 1000 / 3600, motorcycleSpeed=5 * 1000 / 3600 * 3,
         )
@@ -273,77 +274,69 @@ class GameController:
         if not await self._aiOrchestrator.generateScenario():
             self._errorMessage = self._aiOrchestrator.getErrorMessage()
             return False
-        
-        content = self._aiOrchestrator.getResponse()
-        if Persistence.validateSchema(content):
-            self._errorMessage = "El escenario generado no cumple el formato requerido."
-            return False
-        return self._loadScenario(content, source="ai")
+
+        return self._loadScenario(self._aiOrchestrator.getResponse(), source="ai")
 
     # Build a new game whose map is loaded from the JSON file the user selected (path).
     # Return True if the scenario is valid (kept in scenario); otherwise False with errorMessage.
     def loadFromJSON(self, path):
-        # 2. Validate the imported JSON
         try:
             content = Persistence.readFile(path)
         except (OSError, UnicodeDecodeError):
             self._errorMessage = "No se pudo leer el archivo seleccionado."
             return False
-        
-        errorMessage = Persistence.validateSchema(content)
 
-        # 3. Verification: invalid JSON goes back to the initial state with the error message
-        if errorMessage:
-            self._errorMessage = errorMessage
-            return False
-
-        # 4. Valid JSON schema
         return self._loadScenario(content, source="json")
 
-    def _loadScenario(self, content, source="json"):
+    # Validate content (JSON or AI answer) and build its map with the same methods as the manual
+    # editor, so every mode derives lengths and times from the coordinates in the same way.
+    # Return True, or False with errorMessage and nothing changed.
+    def _loadScenario(self, content, source):
         errorMessage = Persistence.validateSchema(content)
         if errorMessage:
             self._errorMessage = errorMessage
             return False
+
         scenario = Persistence.parseScenario(content)
         values = {}
         for param in scenario["params"]:
             values.update(param)
-        graphs = {"MAZE": Graph("MAZE"), "ELEVATED": Graph("ELEVATED")}
+
+        # Settings first: the elevated times are derived from the global ground speeds
+        self._applySettings(values)
+        self._prepareMap()
+        self._scenario = scenario
+        self._scenarioSource = source
+        self._errorMessage = ""
+
         for layer in scenario["graphs"]:
-            graph = graphs[layer["type"]]
             for node in layer["vertexes"]:
+                # Only elevated vertexes use z and RV
                 height = 0
                 watchRadius = 0
                 if layer["type"] == "ELEVATED":
                     height = node["height"]
                     watchRadius = node["watch_radius"]
-                graph.insertVertex(Vertex(node["id"], node["label"], node["coordinates"][:], node["type"],
-                                          height=height, watchRadius=watchRadius))
+
+                vertex = Vertex(node["id"], node["label"], node["coordinates"][:], node["type"],
+                                height=height, watchRadius=watchRadius)
+                self._graph[layer["type"]].insertVertex(vertex)
+
+        # Every link is created like a new edge of the editor; parallel links stay separate edges
         for group in scenario["edges"]:
-            graph = graphs[group["graph_type"]]
+            graphType = group["graph_type"]
             for link in group["edges_list"]:
-                resistance = None
-                velocity = 0
-                edgeType = "path"
-                length = link["length"]
-                times = {}
-                if group["graph_type"] == "MAZE":
+                if graphType == "MAZE":
+                    value = link["velocity"]
                     edgeType = "corridor"
-                    velocity = link["velocity"]
+                elif "resistance" in link:
+                    value = link["resistance"]
+                    edgeType = "bridge"
                 else:
-                    times = self._groundTimes(length, values["config_feet_speed"],
-                                              values["config_motorcycle_speed"])
-                    if "resistance" in link:
-                        edgeType = "bridge"
-                        resistance = link["resistance"]
-                graph.insertEdge(Edge((link["node1"], link["node2"]), resistance, times,
-                                      length, velocity=velocity, edgeType=edgeType))
-        self._scenario = scenario
-        self._scenarioSource = source
-        self._applySettings(values)
-        self._errorMessage = ""
-        self._prepareMap(graphs=graphs)
+                    value = None
+                    edgeType = "path"
+
+                self._createMapEdge(graphType, link["node1"], link["node2"], value=value, edgeType=edgeType)
         return True
 
     # Build a new game whose map is created manually by the player.
@@ -417,9 +410,9 @@ class GameController:
     def _groundTimes(self, length, footSpeed, motorcycleSpeed):
         return {"feet": length / footSpeed, "motorcycle": length / motorcycleSpeed}
 
-    def _prepareMap(self, graphs=None):
+    # Reset the game to the map editor with two empty graphs; the caller fills them.
+    def _prepareMap(self):
         self._editMode = "select"
-        self._editorEdges.clear()
         self._phase = "edit"
         self._matchStartTime = None
         self._matchEndTime = None
@@ -436,52 +429,6 @@ class GameController:
         self._towers = []
         self._resourceManager = None
         self._graph = {"MAZE": Graph("MAZE"), "ELEVATED": Graph("ELEVATED")}
-
-        if graphs is not None:
-            self._graph = graphs
-            return
-
-        if self._scenario is None:
-            return
-
-        for layer in self._scenario["graphs"]:
-            graph = self._graph[layer["type"]]
-            for node in layer["vertexes"]:
-                # Only elevated vertexes use z and RV; without them in the JSON, the defaults of Settings
-                height = 0
-                watchRadius = 0
-                if layer["type"] == "ELEVATED":
-                    height = node["height"]
-                    watchRadius = node["watch_radius"]
-
-                vertex = Vertex(node["id"], node["label"], node["coordinates"][:], node["type"],
-                                height=height, watchRadius=watchRadius)
-                graph.insertVertex(vertex)
-                
-        for group in self._scenario["edges"]:
-            graph = self._graph[group["graph_type"]]
-            for link in group["edges_list"]:
-                labels = (link["node1"], link["node2"])
-
-                # Maze corridor: length and velocity only
-                if group["graph_type"] == "MAZE":
-                    corridor = Edge(labels, resistance=None, times={}, length=link["length"], velocity=link["velocity"])
-                    graph.insertEdge(corridor)
-                else:
-                    resistance = link.get("resistance")
-                    edgeType = "path"
-                    if resistance is not None:
-                        edgeType = "bridge"
-                    times = self._groundTimes(link["length"], self._settings.getFootSpeed(),
-                                              self._settings.getMotorcycleSpeed())
-
-                    graph.insertEdge(Edge(
-                        labels,
-                        resistance,
-                        times,
-                        link["length"],
-                        edgeType=edgeType,
-                    ))
 
     # The UI supplies drawing functions; all graphics objects stay in ui/.
     # drawGraph(graph, highlighted) also receives the edges to highlight: the watched
@@ -575,13 +522,12 @@ class GameController:
                 if not isfinite(length) or length <= 0:
                     self._errorMessage = "Dos nodos conectados deben tener una distancia positiva y finita."
                     return False
-                if edge in self._editorEdges:
-                    updates.append((edge, length))
+                updates.append((edge, length))
 
         # Commit only after every incident edge has been checked.
         vertex.setCoordinates(list(coordinates))
         for edge, length in updates:
-            edge.setLength(length)
+            self._setEdgeLength(edge, length)
         self._errorMessage = ""
         return True
 
@@ -589,11 +535,10 @@ class GameController:
     def removeMapVertex(self, label):
         if not self.canEdit(self._editMode):
             return False
-        removed = self._graph[self._editMode].removeVertex(label)
-        if removed is None:
+
+        if self._graph[self._editMode].removeVertex(label) is None:
             return False
-        for edge in removed.getEdges():
-            self._editorEdges.discard(edge)
+
         self._errorMessage = ""
         return True
 
@@ -667,41 +612,58 @@ class GameController:
             return False
 
         edge = self.getMapEdge(origin, destination)
-
-        # Maze corridor: length and velocity only, t(e) = length / velocity
-        if self._editMode == "MAZE":
-            if edge is None:
-                edge = Edge(labels=(origin, destination), resistance=None, times={}, length=length, velocity=value)
-                graph.insertEdge(edge)
-            else:
-                edge.setLength(length)
-                edge.setVelocity(value)
-
-            self._editorEdges.add(edge)
-            self._errorMessage = ""
-            return True
-
-        resistance = value
-        if edgeType == "path":
-            resistance = None
-        times = self._groundTimes(length, self._settings.getFootSpeed(), self._settings.getMotorcycleSpeed())
-
         if edge is None:
-            edge = Edge(labels=(origin, destination), resistance=resistance, times=times, length=length,
-                        edgeType=edgeType)
-            graph.insertEdge(edge)
+            self._createMapEdge(self._editMode, origin, destination, value=value, edgeType=edgeType)
+        elif self._editMode == "MAZE":
+            edge.setVelocity(value)
+            self._setEdgeLength(edge, length)
         else:
+            resistance = value
+            if edgeType == "path":
+                resistance = None
+
             # The rebuilt bridge goes back to the resistance typed here
             edge.setResistance(resistance)
             edge.setMaxResistance(resistance)
-            edge.setLength(length)
-            edge.setTimes(times)
             edge.setType(edgeType)
             edge.setAvailable(True)
+            self._setEdgeLength(edge, length)
 
-        self._editorEdges.add(edge)
         self._errorMessage = ""
         return True
+
+    # Create the edge between origin and destination of the graph graphType with the rules of the
+    # manual editor: its length is the distance between both nodes (one metre per map unit). A maze
+    # corridor uses value as its velocity, t(e) = length / velocity. An elevated "path" ignores value,
+    # a "bridge" uses it as its resistance, and both take their times from the global ground speeds.
+    # Shared by the editor (saveMapEdge) and the scenarios loaded from JSON or generated with AI.
+    def _createMapEdge(self, graphType, origin, destination, value, edgeType):
+        graph = self._graph[graphType]
+        nodes = graph.getVertexes()
+        length = dist(nodes[origin].getCoordinates(), nodes[destination].getCoordinates())
+
+        if graphType == "MAZE":
+            edge = Edge(labels=(origin, destination), resistance=None, times={}, length=length,
+                        velocity=value, edgeType="corridor")
+        else:
+            resistance = value
+            if edgeType == "path":
+                resistance = None
+
+            times = self._groundTimes(length, self._settings.getFootSpeed(), self._settings.getMotorcycleSpeed())
+            edge = Edge(labels=(origin, destination), resistance=resistance, times=times, length=length,
+                        edgeType=edgeType)
+
+        graph.insertEdge(edge)
+        return edge
+
+    # Give edge a new length, as when one of its nodes moves. Elevated connections recompute their
+    # times with the global ground speeds; a corridor keeps its velocity, so t(e) follows the length.
+    def _setEdgeLength(self, edge, length):
+        edge.setLength(length)
+        if edge.getType() != "corridor":
+            edge.setTimes(self._groundTimes(length, self._settings.getFootSpeed(),
+                                            self._settings.getMotorcycleSpeed()))
 
     def _buildManualScenario(self):
         params = []

@@ -10,9 +10,9 @@ The following describes the JSON object accepted by Persistence. Fields are case
     { "config_evading_damage_time": finite number >= 0 },
     { "config_bridges_reconstruction_time": finite number > 0 },
     { "config_budget": finite number >= 0 },
-    { "config_beta": finite number >= 0 },
+    { "config_beta": finite number from 0 to 0.1 },
     { "config_helicopter_cost": finite number >= 0 },
-    { "config_helicopter_speed": finite number > 0 },
+    { "config_helicopter_speed": finite number > 0 and <= 8 },
     { "config_feet_speed": finite number > 0 },
     { "config_motorcycle_speed": finite number > 0 }
   ],
@@ -41,8 +41,8 @@ The following describes the JSON object accepted by Persistence. Fields are case
           "label": non-empty string,
           "coordinates": [finite number > 0, finite number > 0],
           "type": "BASE" or "CANDIDATE" or "TRANSIT" or "HELIPORT" or "NORMAL",
-          "height": finite number >= 0,
-          "watch_radius": finite number > 0
+          "height": finite number from 0 to 15,
+          "watch_radius": finite number > 0 and <= 50
         }
       ]
     }
@@ -55,7 +55,7 @@ The following describes the JSON object accepted by Persistence. Fields are case
           "node1": vertex label,
           "node2": vertex label,
           "length": finite number > 0,
-          "velocity": finite number > 0
+          "velocity": finite number from 3 to 6
         }
       ]
     },
@@ -81,12 +81,14 @@ Required fields and rules:
 - graphs contains exactly one MAZE and one ELEVATED graph. Labels and IDs are unique within each graph. IDs are finite, non-negative numbers. Coordinates are finite positive metres.
 - MAZE has exactly one IN, exactly one OUT and any number of NORMAL positions. IN and OUT are different and cannot have a direct edge. There must be a path between IN and OUT; other Maze components may be disconnected.
 - ELEVATED has exactly one BASE. Other positions may be NORMAL, CANDIDATE, TRANSIT or HELIPORT. GE may contain disconnected components.
-- Every ELEVATED position includes height and watch_radius. The base stores these fields too so the scenario is complete.
+- Every ELEVATED position includes height and watch_radius. The base stores these fields too so the scenario is complete. The effective range of a soldier is Ref = Rbase * (1 + config_beta * height); with config_beta <= 0.1 and height <= 15 it is at most 2.5 * Rbase, so the longest one is the sniper range of 50 m. watch_radius is at most 50 m, so a position never watches corridors that no soldier could reach.
 - node1 and node2 name vertices from the graph identified by graph_type. Connections are undirected.
-- Each graph has one edge group. The MAZE group contains corridors; each needs length and velocity and cannot have times or resistance.
+- Each graph has one edge group. The MAZE group contains corridors; each needs length and velocity and cannot have times or resistance. Corridor velocity is from 3 to 6 metres per second, so the convoy keeps a similar pace in every corridor.
+- Both nodes of an edge must be at different coordinates. The game derives every edge length from the Euclidean distance between its nodes (one metre per map unit), as the manual editor does, so the length stored in the file must be positive but is recomputed on load.
 - ELEVATED connections are paths or bridges. A positive integer resistance identifies a bridge. If resistance is absent, the connection is a path. Paths do not store resistance or max_resistance.
 - ELEVATED connections do not store per-edge times. Both ground modes are enabled when scenarios are loaded; the Edge model still permits a missing mode for programmatically constructed graphs.
 - Tower planning uses the BASE component reachable through GE edges, weighted by automatically derived walking times.
-- Units: coordinates, length, height and watch_radius are metres; times, config_score_time, config_evading_damage_time and config_bridges_reconstruction_time are seconds; velocity, config_helicopter_speed, config_feet_speed and config_motorcycle_speed are metres per second; budget and helicopter cost are coins.
+- config_evading_damage_time is alpha in w(e) = t(e) + alpha * P(e): the seconds the convoy is willing to lose per HP of estimated damage. A balanced value is 300 divided by the total HP of the convoy (tank 200, truck 100, robot 50), so losing the whole convoy weighs as much as the whole 300 s match; for 20 tanks, 20 trucks and 20 robots it is about 0.04.
+- Units: coordinates, length, height and watch_radius are metres; times, config_score_time and config_bridges_reconstruction_time are seconds; config_evading_damage_time is seconds per HP; velocity, config_helicopter_speed, config_feet_speed and config_motorcycle_speed are metres per second; budget and helicopter cost are coins.
 - The convoy JSON field and edge type are interpreted by Persistence. No separate edge_type key is required.
 - Earlier scenarios with per-edge ELEVATED times or without the two global speed parameters must be updated before import. Replace those times with config_feet_speed and config_motorcycle_speed. Older scenarios that omit ELEVATED, convoy, height or watch_radius, or contain config_angle must also be updated. Field names remain case-sensitive.

@@ -50,12 +50,16 @@ class GameController:
         self._matchEndTime = None                # logical time when the match ended
         # Configurable values of the game, starting with the default ones.
         # alpha = 300 s of match / 7000 HP of the default convoy: losing the whole convoy weighs
-        # as much as spending the whole match, so time and estimated damage are comparable in w(e).
+        # as much as spending the whole match, so time and estimated damage are comparable in w(e);
+        # it does not depend on the speeds, because t(e) and P(e) change in the same proportion.
+        # Speeds: on foot 10 km/h, motorcycle three times faster, helicopter 12 m/s and corridors
+        # 10 m/s. D0 = 30 s follows them: S(p) = C(p) / (1 + DT / D0) keeps the same towers when
+        # every DT is halved.
         self._settings = Settings(
-            k=5, do=60, hn=3, alpha=0.04, tp=30,
-            budget=3000, beta=0.1, helicopterCost=200, helicopterSpeed=6,
-            towerHeight=10, watchRadius=10, corridorVelocity=5,
-            footSpeed=5 * 1000 / 3600, motorcycleSpeed=5 * 1000 / 3600 * 3,
+            k=5, do=30, hn=3, alpha=0.04, tp=30,
+            budget=3000, beta=0.1, helicopterCost=200, helicopterSpeed=12,
+            towerHeight=10, watchRadius=10, corridorVelocity=10,
+            footSpeed=10 * 1000 / 3600, motorcycleSpeed=10 * 1000 / 3600 * 3,
         )
 
     # Getters and setters
@@ -351,6 +355,7 @@ class GameController:
     # --------- Commands called by the UI from the "settings" screen ----------
     # Current settings as simple data for the UI, keyed by the "params" names of the JSON schema.
     def readSettings(self):
+        counts = self._convoyCounts()
         values = {
             "config_towers": self._settings.getK(),
             "config_score_time": self._settings.getDo(),
@@ -363,15 +368,18 @@ class GameController:
             "config_helicopter_speed": self._settings.getHelicopterSpeed(),
             "config_feet_speed": self._settings.getFootSpeed(),
             "config_motorcycle_speed": self._settings.getMotorcycleSpeed(),
-            "convoy_tanks": self._manualConvoy["tanks"],
-            "convoy_trucks": self._manualConvoy["trucks"],
-            "convoy_robots": self._manualConvoy["robots"],
+            "convoy_tanks": counts["tanks"],
+            "convoy_trucks": counts["trucks"],
+            "convoy_robots": counts["robots"],
         }
-        if self._scenario is not None and "convoy" in self._scenario:
-            values["convoy_tanks"] = self._scenario["convoy"]["tanks"]
-            values["convoy_trucks"] = self._scenario["convoy"]["trucks"]
-            values["convoy_robots"] = self._scenario["convoy"]["robots"]
         return values
+
+    # Convoy counts of the game: the ones of the loaded or finished scenario, otherwise the ones
+    # typed on the settings screen. The schema makes "convoy" required in every scenario.
+    def _convoyCounts(self):
+        if self._scenario is not None:
+            return self._scenario["convoy"]
+        return self._manualConvoy
 
     # Save the values the player typed (same keys as readSettings) into Settings.
     # Return True if they are valid; otherwise False with errorMessage and Settings unchanged.
@@ -444,9 +452,9 @@ class GameController:
         drawGraph(self._graph["MAZE"], coveredCorridors)
         drawGraph(self._graph["ELEVATED"], supplyTree)
 
+    # Both layers can be edited before finishing the map, whatever its source (manual, JSON or AI).
     def canEdit(self, layer):
-        return (self._phase == "edit" and self._editMode != "finished" and
-                (layer == "ELEVATED" or (layer == "MAZE" and self._scenarioSource in ("manual", "ai"))))
+        return self._phase == "edit" and self._editMode != "finished" and layer in ("MAZE", "ELEVATED")
 
     def selectLayer(self, layer):
         if not self.canEdit(layer):
@@ -665,7 +673,9 @@ class GameController:
             edge.setTimes(self._groundTimes(length, self._settings.getFootSpeed(),
                                             self._settings.getMotorcycleSpeed()))
 
-    def _buildManualScenario(self):
+    # Scenario of the current graphs and settings, in the JSON format of Persistence, so the map can be
+    # validated with the same rules whatever its source (manual, JSON or AI) and its later edits.
+    def _buildScenario(self):
         params = []
         settings = self.readSettings()
         for key in ("config_towers", "config_score_time", "config_helicopter_uses",
@@ -697,7 +707,7 @@ class GameController:
                         link["resistance"] = edge.getResistance()
                 links.append(link)
             edgeData.append({"graph_type": graphType, "edges_list": links})
-        return {"params": params, "convoy": self._manualConvoy, "graphs": graphData, "edges": edgeData}
+        return {"params": params, "convoy": self._convoyCounts(), "graphs": graphData, "edges": edgeData}
 
     # Close the map editor and plan the towers (TE, S(p) rounds).
     # Return True and go to the "deploy" phase, or False with errorMessage and nothing changed.
@@ -716,17 +726,16 @@ class GameController:
             self._errorMessage = "El grafo elevado debe tener exactamente una base (BASE)."
             return False
 
-        _, path = self._graph["MAZE"].dijkstra(entries[0].getLabel(), exits[0].getLabel(), weightKey="length")
-        if not path:
-            self._errorMessage = "Debe existir un camino entre la entrada (IN) y la salida (OUT)."
+        # Every source can be edited, so the final map is validated with the rules of every scenario:
+        # among them, every vertex of each graph must be connected (and so IN reaches OUT)
+        scenario = self._buildScenario()
+        errorMessage = Persistence.validateScenario(scenario)
+        if errorMessage:
+            self._errorMessage = errorMessage
             return False
 
+        # A loaded scenario keeps its original extent, so the scale of the map does not change
         if self._scenarioSource == "manual":
-            scenario = self._buildManualScenario()
-            errorMessage = Persistence.validateScenario(scenario)
-            if errorMessage:
-                self._errorMessage = errorMessage
-                return False
             self._scenario = scenario
 
         planner = TowerPlanner(
@@ -772,7 +781,7 @@ class GameController:
         self._errorMessage = ""
         return True
 
-    # Ground transports of section 7: on foot one soldier at 5 km/h, by motorcycle one or two
+    # Ground transports of section 7: on foot one soldier at 10 km/h, by motorcycle one or two
     # soldiers three times faster. Their velocities give the bridge times of the manual editor.
     def _groundTransports(self):
         return {
@@ -901,9 +910,7 @@ class GameController:
             return False
         entry = entries[0]
 
-        counts = self._manualConvoy
-        if self._scenario is not None:
-            counts = self._scenario["convoy"]
+        counts = self._convoyCounts()
 
         # The match time starts in _receiveConvoy, when the convoy is ready
         self._convoyRequest = self._scheduleLoading(self._prepareConvoy(counts, soldiersInTowers, entry))

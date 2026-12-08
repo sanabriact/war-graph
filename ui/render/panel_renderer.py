@@ -13,6 +13,8 @@ class PanelRenderer:
         self._icons = {}              # kind -> large sprite ; "coin" -> coin of the budget
         self._smallIcons = {}         # kind -> small sprite (shop and inventory) ; "coin" -> coin of the prices
         self._tinyIcons = {}          # kind -> soldier standing on a tower of the map ; "reserved" -> silhouette of a reserved place
+        self._inventoryColumns = 6    # inventory slots per row
+        self._inventoryRows = 3       # rows always reserved for the inventory; extra soldiers are counted in the last slot
         self._buildIcons()
 
     def getTitleFont(self):
@@ -57,8 +59,21 @@ class PanelRenderer:
     def setTinyIcons(self, tinyIcons):
         self._tinyIcons = tinyIcons
 
+    def getInventoryColumns(self):
+        return self._inventoryColumns
+
+    def setInventoryColumns(self, inventoryColumns):
+        self._inventoryColumns = inventoryColumns
+
+    def getInventoryRows(self):
+        return self._inventoryRows
+
+    def setInventoryRows(self, inventoryRows):
+        self._inventoryRows = inventoryRows
+
     # Panel of the map editor. editMode: "select", "MAZE", "ELEVATED" or "finished".
-    def drawEditor(self, screen, panel, editMode, errorMessage):
+    # Errors are shown by Game in a message box over the map, the same for every phase.
+    def drawEditor(self, screen, panel, editMode):
         screen.fill((30, 28, 42), panel)
         x = panel.left + 16
         screen.blit(self._titleFont.render("Editor de mapa", True, (248, 237, 208)), (x, 26))
@@ -85,33 +100,11 @@ class PanelRenderer:
                 "El círculo es su radio RV y vigila los corredores cuyo punto blanco queda dentro.",
                 y, (190, 186, 178), self._smallFont,
             )
-        if errorMessage:
-            self._drawText(screen, panel, errorMessage, panel.centery + 180, (255, 152, 143))
 
-    # Card at the top of the map with the result of the tower planning: only the colour legend
-    # of the map, or a warning when no tower was chosen.
+    # Card at the top of the map with the colour legend of the tower planning. finishMap only
+    # keeps a planning that chose towers, so planner always has at least one.
     def drawPlanning(self, screen, mapArea, planner):
-        width = min(mapArea.width - 32, 760)
-        left = mapArea.centerx - width // 2
         padding = 12
-        towerLabels = planner.getTowerLabels()
-
-        # Nothing chosen: a short warning card
-        if not towerLabels:
-            message = ("Ningún punto medio de un corredor (punto blanco) está dentro del radio RV "
-                       "de una posición alcanzable desde la base.")
-            rows = self._wrapLines(self._smallFont, message, width - 2 * padding)
-            box = pygame.Rect(left, mapArea.top + 10, width, 40 + len(rows) * self._smallFont.getLineSize() + padding)
-            self._drawCard(screen, box, (226, 84, 62))
-            screen.circle((226, 84, 62), (box.left + padding + 9, box.top + padding + 10), 9)
-            screen.blit(self._smallFont.render("!", True, (255, 255, 255)), (box.left + padding + 7, box.top + padding + 3))
-            title = self._textFont.render("Sin torres elegidas", True, (255, 152, 143))
-            screen.blit(title, (box.left + padding + 26, box.top + padding + 1))
-            y = box.top + 40
-            for row in rows:
-                screen.blit(self._smallFont.render(row, True, (224, 221, 215)), (box.left + padding, y))
-                y += self._smallFont.getLineSize()
-            return
 
         # Legend of the map colours; the card is as wide as its content and centred on the map
         legend = (
@@ -154,15 +147,64 @@ class PanelRenderer:
         screen.blit(background, box)
         screen.rect(accent, box, width=1, border_radius=10)
 
+    # Card centred at the top of the map during the match: why the convoy chose its route and the
+    # last attack of the towers (section 13: the UI explains what happened and why routes changed).
+    def drawMatchNotes(self, screen, mapArea, convoyDecision, lastAttack):
+        entries = []
+        if convoyDecision:
+            entries.append((convoyDecision, (255, 179, 104)))
+        if lastAttack:
+            entries.append(("Último ataque: " + lastAttack, (246, 222, 140)))
+        if not entries:
+            return
+
+        # Each entry is wrapped to the width of the card
+        width = min(mapArea.width - 32, 640)
+        padding = 12
+        lineHeight = self._smallFont.getLineSize()
+        blocks = []
+        rowCount = 0
+        for text, color in entries:
+            rows = self._wrapLines(self._smallFont, text, width - 2 * padding)
+            blocks.append((rows, color))
+            rowCount += len(rows)
+
+        box = pygame.Rect(0, mapArea.top + 10, width, rowCount * lineHeight + 2 * padding)
+        box.centerx = mapArea.centerx
+        self._drawCard(screen, box, (236, 64, 52))
+
+        y = box.top + padding
+        for rows, color in blocks:
+            for row in rows:
+                screen.blit(self._smallFont.render(row, True, color), (box.left + padding, y))
+                y += lineHeight
+
     def inventorySlotRect(self, panel, inventoryTop, index):
-        column = index % 6
-        row = index // 6
+        column = index % self._inventoryColumns
+        row = index // self._inventoryColumns
         x = panel.left + 16 + column * 41
         y = inventoryTop + 26 + row * 32
         return pygame.Rect(x, y, 36, 30)
 
-    def drawMessageBox(self, screen, message, top=500, topRight=False):
-        bounds = screen.getRect()
+    # y under the inventory area. The area always takes inventoryRows rows, so the sell button that
+    # Game places here and the texts under it never move nor overlap the soldiers.
+    def inventoryBottom(self, inventoryTop):
+        return inventoryTop + 26 + self._inventoryRows * 32
+
+    # Soldiers of an inventory of count that get their own slot and can be selected. When they do
+    # not fit, the last slot shows how many more there are. Shared by drawShop and the clicks of Game.
+    def selectableInventoryCount(self, count):
+        capacity = self._inventoryColumns * self._inventoryRows
+        if count > capacity:
+            return capacity - 1
+        return count
+
+    # Card with message. By default centred horizontally at top; topRight puts it in the top right
+    # corner and alignBottom centres it at the bottom. area is where it is placed (the window by default).
+    def drawMessageBox(self, screen, message, top=500, topRight=False, area=None, alignBottom=False):
+        bounds = area
+        if bounds is None:
+            bounds = screen.getRect()
         padding = 16
         maxWidth = min(600, bounds.width - 4 * padding)
         rows = []
@@ -178,6 +220,8 @@ class PanelRenderer:
         box = pygame.Rect(0, top, textWidth + 2 * padding, len(rows) * lineHeight + 2 * padding)
         if topRight:
             box.topright = (bounds.right - padding, bounds.top + padding)
+        elif alignBottom:
+            box.midbottom = (bounds.centerx, bounds.bottom - padding)
         else:
             box.centerx = bounds.centerx
         self._drawCard(screen, box, (222, 190, 125))
@@ -189,7 +233,8 @@ class PanelRenderer:
 
     # Compact shop for deployment and play: budget, soldier cards, inventory and helicopter status.
     # shopRows maps each kind to its card; Game positions the purchase and transport buttons.
-    def drawShop(self, screen, panel, resourceManager, shopRows, inventoryTop, errorMessage,
+    # Every section has a fixed place (the inventory a fixed height), so texts and buttons never overlap.
+    def drawShop(self, screen, panel, resourceManager, shopRows, inventoryTop,
                  selectedSoldiers, selectedTower, deploymentManager, helicopterInfoY, matchTime=None,
                  selectedTowerSoldiers=None, selectedSourceTower=None):
         screen.fill((30, 28, 42), panel)
@@ -206,7 +251,7 @@ class PanelRenderer:
         amount = self._titleFont.render(f"{money:g}", True, (246, 198, 98))
         screen.blit(amount, (x + 28, 59))
         screen.blit(self._smallFont.render("disponibles", True, (246, 198, 98)), (x + 34 + amount.getWidth(), 67))
-        reserved = self._smallFont.render(f"Reservado: {resourceManager.getReservedMoney():g}", True, (150, 146, 140))
+        reserved = self._smallFont.render(f"Reservado: {resourceManager.getReservedMoney():g}", True, (190, 186, 178))
         screen.blit(reserved, (x, 86))
 
         # One card per kind: image, name and price
@@ -231,12 +276,12 @@ class PanelRenderer:
             header = self._textFont.render(f"Inventario ({len(inventory)})", True, (246, 198, 98))
         screen.blit(header, (x, inventoryTop))
 
-        y = inventoryTop + 26
         if not inventory:
-            y = self._drawText(screen, panel, "Compra soldados para enviarlos a las torres.", y, (150, 146, 140), self._smallFont)
+            self._drawText(screen, panel, "Compra soldados para enviarlos a las torres.", inventoryTop + 26,
+                           (190, 186, 178), self._smallFont)
         else:
-            column = 0
-            for index in range(len(inventory)):
+            selectableCount = self.selectableInventoryCount(len(inventory))
+            for index in range(selectableCount):
                 soldier = inventory[index]
                 slotRect = self.inventorySlotRect(panel, inventoryTop, index)
                 if index in selectedSoldiers:
@@ -245,16 +290,20 @@ class PanelRenderer:
                 else:
                     screen.rect((55, 51, 66), slotRect, width=1, border_radius=4)
                 screen.blit(self._smallIcons[soldier.getKind()], (slotRect.left + 6, slotRect.top + 1))
-                column += 1
-                if column == 6:
-                    column = 0
-                    y += 32
-            if column > 0:
-                y += 32
 
+            # Soldiers that do not fit: their number in the last slot
+            hiddenCount = len(inventory) - selectableCount
+            if hiddenCount > 0:
+                slotRect = self.inventorySlotRect(panel, inventoryTop, selectableCount)
+                screen.rect((55, 51, 66), slotRect, width=1, border_radius=4)
+                more = self._smallFont.render("+" + str(hiddenCount), True, (190, 186, 178))
+                screen.blit(more, more.getRect(center=slotRect.center))
+
+        # Under the sell button that Game places at inventoryBottom (4 units of gap and 36 of height):
+        # what is selected, or how to start when nothing is
         if selectedTowerSoldiers is None:
             selectedTowerSoldiers = []
-        selectionText = "Seleccionados: " + str(len(selectedSoldiers)) + " · Torre: "
+        textY = self.inventoryBottom(inventoryTop) + 46
         if selectedTowerSoldiers:
             selectionText = ("Traslado: " + str(len(selectedTowerSoldiers)) + " desde " +
                              str(selectedSourceTower) + " · destino: ")
@@ -262,19 +311,23 @@ class PanelRenderer:
                 selectionText += "elige una torre"
             else:
                 selectionText += str(selectedTower)
-        elif selectedTower is None:
-            selectionText += "Elige una torre en el mapa"
+            self._drawText(screen, panel, selectionText, textY, (224, 221, 215), self._smallFont)
+        elif selectedSoldiers or selectedTower is not None:
+            selectionText = "Seleccionados: " + str(len(selectedSoldiers)) + " · Torre: "
+            if selectedTower is None:
+                selectionText += "elige en el mapa"
+            else:
+                selectionText += str(selectedTower)
+            self._drawText(screen, panel, selectionText, textY, (224, 221, 215), self._smallFont)
         else:
-            selectionText += str(selectedTower)
-        self._drawText(screen, panel, selectionText, y + 2, (224, 221, 215), self._smallFont)
-        self._drawText(screen, panel, "Para mover soldados, selecciónalos en la torre, elige destino y transporte.",
-                       y + 24, (150, 146, 140), self._smallFont)
+            self._drawText(screen, panel, "Elige soldados del inventario o de una torre, luego la torre "
+                           "destino y el transporte.", textY, (190, 186, 178), self._smallFont)
 
         # Helicopter: flights left, cost per flight and whether it is flying
         if deploymentManager is not None:
             helicopter = deploymentManager.getHelicopter()
             status = "En tierra"
-            statusColor = (150, 146, 140)
+            statusColor = (190, 186, 178)
             if deploymentManager.isHelicopterBusy():
                 status = "En vuelo"
                 statusColor = (246, 198, 98)
@@ -284,13 +337,10 @@ class PanelRenderer:
             screen.blit(self._smallFont.render(helicopterText, True, (190, 186, 178)), (x + 30, helicopterInfoY + 2))
             screen.blit(self._smallFont.render(status, True, statusColor), (x + 30, helicopterInfoY + 20))
 
-        if errorMessage:
-            self._drawText(screen, panel, errorMessage, panel.bottom - 80, (255, 152, 143), self._smallFont)
-
     # Draw tower status and each soldier's effective range during the match.
     # convoyDecision: why the convoy chose its last corridor (the UI must explain route changes).
     # convoyFormation: live machines of each kind and resistance of the convoy (ConvoyManager.getFormation).
-    def drawMatch(self, screen, panel, elapsedTime, towers, errorMessage, convoyFormation=None, convoyDecision="",
+    def drawMatch(self, screen, panel, elapsedTime, towers, convoyFormation=None, convoyDecision="",
                   lastAttack=""):
         screen.fill((30, 28, 42), panel)
         x = panel.left + 16
@@ -323,7 +373,7 @@ class PanelRenderer:
                 rowY = card.top + 24 + index * 22
                 screen.blit(self._smallIcons[soldier.getKind()], (card.left + 8, rowY))
                 kindName = self._kindNames[soldier.getKind()]
-                text = kindName + "  ·  Ref: "
+                text = kindName + " · Ref: "
                 effectiveRange = soldier.getEffectiveRange()
                 if effectiveRange is None:
                     text += "sin calcular"
@@ -333,8 +383,6 @@ class PanelRenderer:
             y += cardHeight + 8
 
         screen.setClip(oldClip)
-        if errorMessage:
-            self._drawText(screen, panel, errorMessage, 640, (255, 152, 143), self._smallFont)
 
     # Card of the enemy convoy: one column per machine kind with its sprite and live count, and the
     # bar of the total resistance. Return the y under the card.
@@ -366,7 +414,7 @@ class PanelRenderer:
 
         # Resistance of the whole convoy: green, then yellow and red as it gets damaged
         bar = pygame.Rect(card.left + 8, card.bottom - 15, card.width - 16, 8)
-        fraction, color = self.getResistanceStyle(formation)
+        fraction, color = self.getResistanceStyle(formation["resistance"], formation["maxResistance"])
         screen.rect((30, 22, 24), bar, border_radius=4)
         filled = pygame.Rect(bar.left, bar.top, round(bar.width * fraction), bar.height)
         if filled.width > 0:
@@ -374,12 +422,13 @@ class PanelRenderer:
 
         return card.bottom
 
-    # (fraction, colour) of the resistance bar of the convoy: green, then yellow and red as it gets
-    # damaged. Shared by the card of the panel and the plate of the convoy on the map.
-    def getResistanceStyle(self, formation):
+    # (fraction, colour) of a resistance bar of the convoy (the whole convoy or one machine kind):
+    # green, then yellow and red as it gets damaged. Shared by the card of the panel and the plate
+    # of the convoy on the map. Without maximum resistance the bar is empty.
+    def getResistanceStyle(self, resistance, maxResistance):
         fraction = 0
-        if formation["maxResistance"] > 0:
-            fraction = formation["resistance"] / formation["maxResistance"]
+        if maxResistance > 0:
+            fraction = resistance / maxResistance
 
         color = (120, 200, 90)
         if fraction <= 0.25:

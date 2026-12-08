@@ -148,7 +148,7 @@ class Persistence:
             "config_beta": (lambda value: 0 <= value <= 0.1, "mayor o igual a 0 y menor o igual a 0.1"),
             "config_helicopter_cost": (lambda value: value >= 0, "mayor o igual a 0"),
             # Capped near twice the default motorcycle speed, so flights do not cross the map in seconds
-            "config_helicopter_speed": (lambda value: 0 < value <= 8, "mayor que 0 y menor o igual a 8"),
+            "config_helicopter_speed": (lambda value: 0 < value <= 16, "mayor que 0 y menor o igual a 16"),
             "config_feet_speed": (lambda value: value > 0, "mayor que 0"),
             "config_motorcycle_speed": (lambda value: value > 0, "mayor que 0"),
         }
@@ -318,16 +318,17 @@ class Persistence:
                 if graphType == "MAZE" and {edge["node1"], edge["node2"]} == {entryLabel, exitLabel}:
                     return "MAZE: no puede haber una arista directa entre la entrada (IN) y la salida (OUT)."
 
-            if graphType == "MAZE":
-                if entryLabel == exitLabel:
-                    return "MAZE: IN y OUT deben ser vértices diferentes."
-                if not Persistence._hasPath(coordinatesByGraph[graphType], edgesList, entryLabel, exitLabel):
-                    return "MAZE: no existe un camino entre la entrada (IN) y la salida (OUT)."
+            if graphType == "MAZE" and entryLabel == exitLabel:
+                return "MAZE: IN y OUT deben ser vértices diferentes."
+
+            # A match cannot start with loose vertexes; in MAZE this also gives the IN-to-OUT path
+            if not Persistence._isConnected(coordinatesByGraph[graphType], edgesList):
+                return graphType + ": todos los vértices deben estar conectados por aristas."
         return ""
 
-    # Build a temporary graph and reuse Dijkstra to check the required IN-to-OUT path.
+    # Build a temporary graph with labels and edgesList and reuse Graph.isConnected (breadth-first search).
     @staticmethod
-    def _hasPath(labels, edgesList, entryLabel, exitLabel):
+    def _isConnected(labels, edgesList):
         graph = Graph("check")
         vertexId = 0
         for label in labels:
@@ -343,8 +344,7 @@ class Persistence:
                 edgeType="path",
             ))
 
-        _, path = graph.dijkstra(entryLabel, exitLabel, weightKey="length")
-        return bool(path)
+        return graph.isConnected()
 
     # One edge: both nodes are labels of its graph (keys of coordinates). The graph is undirected.
     # The game derives the length from the coordinates of both nodes, as the manual editor does.
@@ -385,8 +385,8 @@ class Persistence:
                     return edgeName + ", \"" + key + "\" debe ser un número mayor que 0."
 
             # Similar velocities keep the pace of the convoy consistent between corridors
-            if not 3 <= edge["velocity"] <= 6:
-                return edgeName + ", \"velocity\" debe estar entre 3 y 6 m/s."
+            if not 6 <= edge["velocity"] <= 12:
+                return edgeName + ", \"velocity\" debe estar entre 6 y 12 m/s."
             return ""
 
         length = edge.get("length")

@@ -229,11 +229,14 @@ class ConvoyManager:
                 targets = self._convoy.getTargets(soldier)
 
             if targets:
+                # The UI keeps showing this state until the animation of the attack reaches the convoy
+                formationBefore = self._formationHealth()
                 shotReward = self._convoy.receiveAttack(soldier)
                 reward += shotReward
                 self._nextAttackTimes[soldier] = round(eventTime + 1 / soldier.getFrequency(), 10)
 
-                shot = self._recordShot(eventTime, tower, slot, soldier, position, targets, shotReward)
+                shot = self._recordShot(eventTime, tower, slot, soldier, position, targets, shotReward,
+                                        formationBefore)
 
                 # The panel shows the last attack of the tick, preferring one that destroyed a machine
                 if shot["destroyed"] or not tickDestroyed:
@@ -247,7 +250,8 @@ class ConvoyManager:
         return reward
 
     # Keep one attack for the UI: simple data only (labels, kinds and map coordinates).
-    def _recordShot(self, eventTime, tower, slot, soldier, position, targets, shotReward):
+    # formationBefore: _formationHealth of the convoy just before this attack.
+    def _recordShot(self, eventTime, tower, slot, soldier, position, targets, shotReward, formationBefore):
         origin = self._elevatedGraph.getVertexes()[tower.getVertexLabel()].getCoordinates()
 
         # Targets were alive before the attack: the ones at 0 now were destroyed by it
@@ -267,6 +271,7 @@ class ConvoyManager:
             "hits": len(targets),
             "destroyed": destroyed,
             "reward": shotReward,
+            "formationBefore": formationBefore,
         }
         self._shots.append(shot)
         return shot
@@ -412,18 +417,10 @@ class ConvoyManager:
         nextLabel = edge.getOtherLabel(currentLabel)
         return self._mazeGraph.getPointBetween(currentLabel, nextLabel, progress)
 
-    # Simple data for drawing the formation: live machines of each kind, current and maximum
-    # resistance of the whole convoy, and whether it moves to the left (the sprites face that way).
+    # Simple data for drawing the formation: _formationHealth plus whether it moves to the left
+    # (the sprites face that way).
     def getFormation(self):
-        maxResistance = 0
-        for machine in self._convoy.getMachines():
-            maxResistance += machine.getMaxResistance()
-
-        counts = {"tank": 0, "truck": 0, "robot": 0}
-        resistance = 0
-        for machine in self._convoy.getAliveMachines():
-            counts[machine.getKind()] += 1
-            resistance += machine.getResistance()
+        formation = self._formationHealth()
 
         # Direction of the current corridor; at a vertex, the direction of the last one
         currentVertex = self._convoy.getCurrentVertex()
@@ -437,11 +434,36 @@ class ConvoyManager:
             previousX = self._convoy.getPreviousVertex().getCoordinates()[0]
             facingLeft = currentVertex.getCoordinates()[0] < previousX
 
+        formation["facingLeft"] = facingLeft
+        return formation
+
+    # Health of the convoy as simple data: live machines of each kind, their current resistance and
+    # the maximum resistance of every machine of that kind (destroyed ones included), plus the same
+    # totals for the whole convoy.
+    def _formationHealth(self):
+        counts = {"tank": 0, "truck": 0, "robot": 0}
+        kindResistance = {"tank": 0, "truck": 0, "robot": 0}
+        kindMaxResistance = {"tank": 0, "truck": 0, "robot": 0}
+        resistance = 0
+        maxResistance = 0
+
+        for machine in self._convoy.getMachines():
+            kind = machine.getKind()
+            kindMaxResistance[kind] += machine.getMaxResistance()
+            maxResistance += machine.getMaxResistance()
+
+        for machine in self._convoy.getAliveMachines():
+            kind = machine.getKind()
+            counts[kind] += 1
+            kindResistance[kind] += machine.getResistance()
+            resistance += machine.getResistance()
+
         return {
             "counts": counts,
+            "kindResistance": kindResistance,
+            "kindMaxResistance": kindMaxResistance,
             "resistance": resistance,
             "maxResistance": maxResistance,
-            "facingLeft": facingLeft,
         }
 
     # Coordinates of the remaining route for drawing: the convoy position, then the next vertexes.

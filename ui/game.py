@@ -84,11 +84,15 @@ class Game:
         self._font = self._pixelTraductor.font(36)
         self._titleFont = self._pixelTraductor.font(72)
         self._messageFont = self._pixelTraductor.font(28)
-        self._smallFont = self._pixelTraductor.font(22)
+        self._smallFont = self._pixelTraductor.font(24)
         self._panelRenderer.setTitleFont(self._font)
         self._panelRenderer.setTextFont(self._messageFont)
         self._panelRenderer.setSmallFont(self._smallFont)
-        self._orderButtonsY = self._dimensions[1] - 236
+
+        # Bottom of the shop panel, anchored to the bottom of the window: helicopter status, the
+        # transport buttons (two rows of 44 with 8 between them) and "Iniciar partida". Errors go to
+        # a message box over the map, so this space is not shared with them.
+        self._orderButtonsY = self._dimensions[1] - 164
         self._helicopterInfoY = self._orderButtonsY - 44
         self._startMatchButtonY = self._orderButtonsY + 104
         self._buttons = self._createButtons()
@@ -286,7 +290,9 @@ class Game:
                 Button("buyInfantry", "Comprar", (panelX + panelWidth - 88, self._shopRows["infantry"] + 8, 80, 30)),
                 Button("buySniper", "Comprar", (panelX + panelWidth - 88, self._shopRows["sniper"] + 8, 80, 30)),
                 Button("buyArtillery", "Comprar", (panelX + panelWidth - 88, self._shopRows["artillery"] + 8, 80, 30)),
-                Button("sellSoldiers", "Vender selección", (panelX, self._inventoryTop + 144, panelWidth, 36)),
+                # Right under the inventory area, whose height is fixed by PanelRenderer
+                Button("sellSoldiers", "Vender selección",
+                       (panelX, self._panelRenderer.inventoryBottom(self._inventoryTop) + 4, panelWidth, 36)),
                 Button("orderFeet", "A pie", (panelX, self._orderButtonsY, 120, 44)),
                 Button("orderMotorcycle", "Moto", (panelX + 128, self._orderButtonsY, 120, 44)),
                 Button("orderHelicopter", "Helicóptero", (panelX, self._orderButtonsY + 52, panelWidth, 44)),
@@ -597,7 +603,8 @@ class Game:
 
         panel = self._panelRect()
         inventory = self._orchestrator.getResourceManager().getInventory()
-        for index in range(len(inventory)):
+        # Only the soldiers with their own slot can be clicked; the last slot may count the rest
+        for index in range(self._panelRenderer.selectableInventoryCount(len(inventory))):
             slotRect = self._panelRenderer.inventorySlotRect(panel, self._inventoryTop, index)
             if slotRect.collidepoint(event.pos):
                 if index in self._selectedSoldiers:
@@ -875,7 +882,12 @@ class Game:
         # Layers: route of the convoy, towers with their soldiers, travellers, convoy and the attacks on top
         convoyPosition = self._orchestrator.getConvoyPosition()
         shots = self._orchestrator.getRecentShots(extraRealTime=self._resultDelay)
+
+        # The plate and the panel card show the convoy as the player sees it: an attack changes them
+        # when its animation reaches the convoy
+        formation = None
         if convoyPosition is not None:
+            formation = renderer.getVisibleFormation(self._orchestrator.getConvoyFormation(), shots)
             renderer.drawConvoyRoute(self._pixelTraductor, self._orchestrator.getConvoyRouteCoordinates(), scale)
 
         renderer.drawTowers(
@@ -901,14 +913,13 @@ class Game:
 
         # Convoy moving along its corridor, then the attacks it receives
         if convoyPosition is not None:
-            formation = self._orchestrator.getConvoyFormation()
             renderer.drawConvoy(
                 self._pixelTraductor,
                 convoyPosition,
                 scale,
                 formation=formation,
                 icons=self._panelRenderer.getSmallIcons(),
-                resistanceStyle=self._panelRenderer.getResistanceStyle(formation),
+                resistanceStyle=self._panelRenderer.getResistanceStyle,
             )
             renderer.drawShots(
                 self._pixelTraductor,
@@ -928,47 +939,51 @@ class Game:
         # Side panel: the editor while the map is built, the tower planning afterwards.
         # The edge dialog shows its own error, so the panel only shows it on the "game" screen.
         panel = self._panelRect()
-        errorMessage = ""
-        if self._currentScreen == "game":
-            errorMessage = self._orchestrator.getErrorMessage()
-
-        # After the editor: the planning result as a small message over the map and the shop on the right
-        if self._orchestrator.getPhase() == "edit":
-            self._panelRenderer.drawEditor(self._pixelTraductor, panel, self._orchestrator.getEditMode(), errorMessage)
-        elif self._orchestrator.getPhase() == "playing":
-            self._panelRenderer.drawShop(
-                self._pixelTraductor, panel, self._orchestrator.getResourceManager(),
-                shopRows=self._shopRows, inventoryTop=self._inventoryTop,
-                errorMessage=errorMessage, selectedSoldiers=self._selectedSoldiers,
-                selectedTower=self._selectedTower,
-                deploymentManager=self._orchestrator.getDeploymentManager(),
-                helicopterInfoY=self._helicopterInfoY,
-                matchTime=self._orchestrator.getElapsedMatchTime(),
-                selectedTowerSoldiers=self._selectedTowerSoldiers,
-                selectedSourceTower=self._selectedSourceTower,
-            )
-        elif self._orchestrator.getPhase() == "finished":
+        # Editor while the map is built; during deployment the planning legend over the map, during
+        # play the notes of the convoy over the map, and in both the shop on the right
+        phase = self._orchestrator.getPhase()
+        if phase == "edit":
+            self._panelRenderer.drawEditor(self._pixelTraductor, panel, self._orchestrator.getEditMode())
+        elif phase == "finished":
             self._panelRenderer.drawMatch(
                 self._pixelTraductor,
                 panel,
                 self._orchestrator.getElapsedMatchTime(),
                 self._orchestrator.getTowers(),
-                errorMessage,
-                convoyFormation=self._orchestrator.getConvoyFormation(),
+                convoyFormation=formation,
                 convoyDecision=self._orchestrator.getConvoyDecision(),
                 lastAttack=self._orchestrator.getLastAttack(),
             )
         else:
-            self._panelRenderer.drawPlanning(self._pixelTraductor, area, self._orchestrator.getTowerPlanner())
+            matchTime = None
+            if phase == "playing":
+                matchTime = self._orchestrator.getElapsedMatchTime()
+                self._panelRenderer.drawMatchNotes(
+                    self._pixelTraductor,
+                    area,
+                    convoyDecision=self._orchestrator.getConvoyDecision(),
+                    lastAttack=self._orchestrator.getLastAttack(),
+                )
+            else:
+                self._panelRenderer.drawPlanning(self._pixelTraductor, area, self._orchestrator.getTowerPlanner())
+
             self._panelRenderer.drawShop(
                 self._pixelTraductor, panel, self._orchestrator.getResourceManager(),
-                shopRows=self._shopRows, inventoryTop=self._inventoryTop, errorMessage=errorMessage,
+                shopRows=self._shopRows, inventoryTop=self._inventoryTop,
                 selectedSoldiers=self._selectedSoldiers, selectedTower=self._selectedTower,
                 deploymentManager=self._orchestrator.getDeploymentManager(),
                 helicopterInfoY=self._helicopterInfoY,
+                matchTime=matchTime,
                 selectedTowerSoldiers=self._selectedTowerSoldiers,
                 selectedSourceTower=self._selectedSourceTower,
             )
+
+        # The error of the last command, in every phase, at the bottom of the map: it never covers the
+        # panel buttons. The edge dialog shows its own error, so only the "game" screen draws it here.
+        if self._currentScreen == "game":
+            errorMessage = self._orchestrator.getErrorMessage()
+            if errorMessage:
+                self._panelRenderer.drawMessageBox(self._pixelTraductor, errorMessage, area=area, alignBottom=True)
 
     def _drawTitle(self, text):
         surface = self._titleFont.render(text, True, (230, 230, 230))
@@ -980,16 +995,32 @@ class Game:
         self._pixelTraductor.blit(surface, surface.getRect(center=(self._dimensions[0] // 2, 520)))
 
     def _drawButton(self, button):
-        # Draw a button, lighter while the mouse is over it.
+        # Draw a button, lighter while the mouse is over it. The main action of a phase stands out in
+        # amber and selling in dark red; every other button keeps the green style.
+        styles = {
+            "finishMap": "primary",
+            "startMatch": "primary",
+            "sellSoldiers": "danger",
+        }
+        style = styles.get(button.id, "default")
         hovered = button.rect.collidepoint(self._pixelTraductor.toLayout(pygame.mouse.get_pos()))
-        
-        if hovered:
-            color = (90, 110, 90)
+
+        if style == "primary":
+            color = (168, 116, 36)
+            borderColor = (246, 198, 98)
+        elif style == "danger":
+            color = (110, 48, 44)
+            borderColor = (226, 120, 110)
         else:
             color = (60, 80, 60)
-            
+            borderColor = (200, 200, 200)
+
+        # Hovered: the same colour, lighter
+        if hovered:
+            color = (min(255, color[0] + 30), min(255, color[1] + 30), min(255, color[2] + 30))
+
         self._pixelTraductor.rect(color, button.rect, border_radius=8)
-        self._pixelTraductor.rect((200, 200, 200), button.rect, width=2, border_radius=8)
+        self._pixelTraductor.rect(borderColor, button.rect, width=2, border_radius=8)
 
         # The text follows the height of the button: menu buttons (60 px), panel buttons (44 px), shop buttons (30 px)
         font = self._font

@@ -9,6 +9,9 @@ class MapRenderer:
         self._terrain = pygame.Surface(terrain)
         self._mapArea = pygame.Rect(mapArea)
         self._manualScale = 4        # pixels per metre of a map made in the manual editor (no scenario)
+        # Seconds each attack animation takes to reach the convoy; until then the plate shows the
+        # convoy as it was before that attack
+        self._impactDelays = {"infantry": 0.12, "sniper": 0, "artillery": 0.5}
         self._buildTerrain()
 
     def getParts(self):
@@ -35,6 +38,12 @@ class MapRenderer:
 
     def setManualScale(self, manualScale):
         self._manualScale = manualScale
+
+    def getImpactDelays(self):
+        return self._impactDelays
+
+    def setImpactDelays(self, impactDelays):
+        self._impactDelays = impactDelays
 
     def _buildTerrain(self):
         rng = random.Random(37)
@@ -382,10 +391,10 @@ class MapRenderer:
 
             self._drawShotTexts(screen, shot, target, shot["age"] - travelTime, coin)
 
-    # Infantry: a short yellow tracer that reaches the convoy in 0.12 s, then a spark.
+    # Infantry: a short yellow tracer that reaches the convoy after its impact delay, then a spark.
     # Return the travel time of the bullet.
     def _drawTracer(self, screen, start, end, age):
-        travelTime = 0.12
+        travelTime = self._impactDelays["infantry"]
         if age < travelTime:
             head = self._lerp(start, end, age / travelTime)
             tail = self._lerp(start, end, max(0, age - 0.05) / travelTime)
@@ -407,12 +416,12 @@ class MapRenderer:
             if progress < 0.5:
                 screen.line((255, 255, 255), start, end, 1)
             screen.circle((180, 220, 255), end, round(4 + 8 * progress), width=2)
-        return 0
+        return self._impactDelays["sniper"]
 
-    # Artillery: a shell in an arc for 0.5 s with a short trail, then an explosion with rings,
-    # a bright core and smoke that covers the whole formation (it damages every live machine).
+    # Artillery: a shell in an arc during its impact delay with a short trail, then an explosion with
+    # rings, a bright core and smoke that covers the whole formation (it damages every live machine).
     def _drawShell(self, screen, start, end, age):
-        travelTime = 0.5
+        travelTime = self._impactDelays["artillery"]
         if age < travelTime:
             arcHeight = max(24, 0.35 * math.dist(start, end))
             for index in range(4, 0, -1):
@@ -522,21 +531,27 @@ class MapRenderer:
             points.append(self.toScreen(coordinates, scale))
         screen.lines((255, 140, 66), False, points, 5)
 
-    # Convoy as a pin over its position: a plate with one sprite per live machine kind (facing the
-    # direction of the corridor), the number of machines of each kind and the resistance bar.
-    # resistanceStyle: (fraction, colour) of the bar, from PanelRenderer.getResistanceStyle.
+    # Formation to draw at the time of shots (GameController.getRecentShots): while an attack has not
+    # reached the convoy yet, the one recorded just before the oldest of those attacks; otherwise
+    # formation, the current one. This way counts and bars change when the impact is seen.
+    def getVisibleFormation(self, formation, shots):
+        # shots keeps the order of the attacks, so the first pending one is the oldest
+        for shot in shots:
+            if shot["age"] < self._impactDelays[shot["kind"]]:
+                visibleFormation = dict(shot["formationBefore"])
+                visibleFormation["facingLeft"] = formation["facingLeft"]
+                return visibleFormation
+        return formation
+
+    # Convoy as a pin over its position: a plate with one column per machine kind (its sprite facing
+    # the direction of the corridor, the live count and the resistance bar of that kind) and, under
+    # them, the current and maximum resistance of the whole convoy with its bar. The three columns
+    # are always drawn (dimmed without live machines), so the plate keeps its size.
+    # resistanceStyle(resistance, maxResistance) gives the (fraction, colour) of a bar; it is
+    # PanelRenderer.getResistanceStyle, so the plate and the panel share the same colours.
     def drawConvoy(self, screen, coordinates, scale, formation, icons, resistanceStyle):
         x, y = self.toScreen(coordinates, scale)
-
-        # Sprites of the kinds that still have live machines
-        items = []
-        for kind in ("tank", "truck", "robot"):
-            count = formation["counts"][kind]
-            if count > 0:
-                sprite = icons[kind]
-                if formation["facingLeft"]:
-                    sprite = pygame.transform.flip(sprite, True, False)
-                items.append((sprite, count))
+        font = self._parts["font"]
 
         # Exact position on the corridor: shadow and a red ring
         shadow = pygame.Surface((30, 12), pygame.SRCALPHA)
@@ -544,22 +559,42 @@ class MapRenderer:
         screen.blit(shadow, shadow.get_rect(center=(x, y + 2)))
         screen.circle((236, 64, 52), (x, y), 6)
         screen.circle((255, 220, 210), (x, y), 6, width=2)
-        if not items:
-            return
 
-        # Plate size: sprites side by side, aligned at the bottom, with their count under them
+        # One column per kind: as wide as its sprite or its count, whichever is wider
+        columns = []
+        for kind in ("tank", "truck", "robot"):
+            count = formation["counts"][kind]
+            sprite = icons[kind]
+            if formation["facingLeft"]:
+                sprite = pygame.transform.flip(sprite, True, False)
+            if count == 0:
+                sprite = sprite.copy()
+                sprite.set_alpha(70)
+
+            countText = font.render("x" + str(count), True, (255, 230, 220))
+            width = max(sprite.get_width(), countText.getWidth())
+            columns.append((kind, sprite, countText, width))
+
+        # Plate size: the columns side by side, or the total resistance text if it is wider
         gap = 6
         padding = 6
-        spritesWidth = 0
+        lineHeight = font.getLineSize()
+        columnsWidth = gap * (len(columns) - 1)
         spritesHeight = 0
-        for sprite, count in items:
-            spritesWidth += sprite.get_width()
+        for kind, sprite, countText, width in columns:
+            columnsWidth += width
             if sprite.get_height() > spritesHeight:
                 spritesHeight = sprite.get_height()
-        spritesWidth += gap * (len(items) - 1)
-        plateWidth = spritesWidth + 2 * padding
-        plateHeight = spritesHeight + 34
-        plate = pygame.Rect(0, 0, plateWidth, plateHeight)
+
+        resistanceText = font.render(
+            str(round(formation["resistance"])) + "/" + str(round(formation["maxResistance"])) + " HP",
+            True,
+            (255, 230, 220),
+        )
+        contentWidth = max(columnsWidth, resistanceText.getWidth())
+        # Sprites, count, kind bar (3) with its gap (3), total text, total bar (4) with its gap (1)
+        plateHeight = padding + spritesHeight + 1 + lineHeight + 6 + lineHeight + 1 + 4 + padding
+        plate = pygame.Rect(0, 0, contentWidth + 2 * padding, plateHeight)
         plate.midbottom = (x, y - 12)
 
         # Pointer from the plate to the position, then the plate
@@ -569,20 +604,36 @@ class MapRenderer:
         screen.blit(background, plate.topleft)
         screen.rect((236, 64, 52), plate, width=2, border_radius=7)
 
-        font = self._parts["font"]
+        # Columns: sprite aligned at the bottom, live count and the resistance bar of the kind
         spriteBottom = plate.top + padding + spritesHeight
-        left = plate.left + padding
-        for sprite, count in items:
-            screen.blit(sprite, sprite.get_rect(bottomleft=(left, spriteBottom)))
-            text = font.render("x" + str(count), True, (255, 230, 220))
-            screen.blit(text, text.getRect(midtop=(left + sprite.get_width() // 2, spriteBottom + 1)))
-            left += sprite.get_width() + gap
+        kindBarTop = spriteBottom + 1 + lineHeight
+        left = plate.centerx - columnsWidth // 2
+        for kind, sprite, countText, width in columns:
+            centerX = left + width // 2
+            screen.blit(sprite, sprite.get_rect(midbottom=(centerX, spriteBottom)))
+            screen.blit(countText, countText.getRect(midtop=(centerX, spriteBottom + 1)))
 
-        # Resistance of the whole convoy
-        bar = pygame.Rect(plate.left + padding, plate.bottom - 9, plate.width - 2 * padding, 4)
-        fraction, color = resistanceStyle
+            kindBar = pygame.Rect(left, kindBarTop, width, 3)
+            self._drawResistanceBar(
+                screen,
+                kindBar,
+                resistanceStyle(formation["kindResistance"][kind], formation["kindMaxResistance"][kind]),
+            )
+            left += width + gap
+
+        # Resistance of the whole convoy: its value, then its bar
+        textTop = kindBarTop + 6
+        screen.blit(resistanceText, resistanceText.getRect(midtop=(plate.centerx, textTop)))
+        bar = pygame.Rect(plate.left + padding, textTop + lineHeight + 1, contentWidth, 4)
+        self._drawResistanceBar(screen, bar, resistanceStyle(formation["resistance"], formation["maxResistance"]))
+
+    # Dark track of bar filled from the left with style, the (fraction, colour) of resistanceStyle.
+    def _drawResistanceBar(self, screen, bar, style):
+        fraction, color = style
         screen.rect((20, 14, 16), bar)
-        screen.rect(color, (bar.left, bar.top, round(bar.width * fraction), bar.height))
+        filledWidth = round(bar.width * fraction)
+        if filledWidth > 0:
+            screen.rect(color, (bar.left, bar.top, filledWidth, bar.height))
 
     def drawTravellers(self, screen, travellers, scale, icons):
         for index in range(len(travellers)):

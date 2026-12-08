@@ -81,7 +81,8 @@ class PanelRenderer:
         if editMode == "ELEVATED":
             self._drawText(
                 screen, panel,
-                "El círculo de cada nodo es su radio de vigilancia RV: vigila los corredores cuyo punto blanco quede dentro.",
+                "Sobre un nodo pulsa B: base, C: candidato, T: tránsito o H: helipuerto. "
+                "El círculo es su radio RV y vigila los corredores cuyo punto blanco queda dentro.",
                 y, (190, 186, 178), self._smallFont,
             )
         if errorMessage:

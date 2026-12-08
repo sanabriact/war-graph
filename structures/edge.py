@@ -23,6 +23,11 @@ class Edge:
     def getType(self):
         return self._type
 
+    def setType(self, edgeType):
+        if edgeType not in ("bridge", "path", "corridor"):
+            raise ValueError("An edge type must be bridge, path or corridor")
+        self._type = edgeType
+
     # Bind the edge to one graph for its lifetime.
     def _attachToGraph(self, graph):
         if self._graph is not None and self._graph is not graph:

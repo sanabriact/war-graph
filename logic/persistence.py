@@ -26,24 +26,35 @@ class Persistence:
     def validateSchema(content):
         try:
             data = json.loads(content)
-        except (TypeError, ValueError):   # TypeError if content is None, ValueError if it is not JSON
+        except (TypeError, ValueError, RecursionError):
             return "El contenido no es un JSON válido."
-        
+
+        return Persistence.validateScenario(data)
+
+    # Return "" if data is a complete, valid scenario, otherwise a Spanish error message.
+    @staticmethod
+    def validateScenario(data):
         if not isinstance(data, dict):
             return "El JSON debe ser un objeto con \"params\", \"graphs\" y \"edges\"."
+
+        requiredKeys = {"params", "convoy", "graphs", "edges"}
+        if not requiredKeys.issubset(data):
+            missingKeys = requiredKeys.difference(data)
+            return "Falta el campo obligatorio \"" + sorted(missingKeys)[0] + "\"."
+        if data.keys() != requiredKeys:
+            return "El escenario solo puede contener params, convoy, graphs y edges."
 
         # The order matters: _validateEdges uses the labels of the graphs already validated
         for validator in (Persistence._validateParams, Persistence._validateGraphs, Persistence._validateEdges):
             errorMessage = validator(data)
             if errorMessage:
                 return errorMessage
-        # The convoy is optional: when it is missing, Groq chooses it at match start
-        if "convoy" in data:
-            return Persistence.validateConvoy(data["convoy"])
-        return ""
+        if "convoy" not in data:
+            return "Falta el campo obligatorio \"convoy\"."
+
+        return Persistence.validateConvoy(data["convoy"])
 
     # Return "" if counts is a valid convoy composition, otherwise the error message.
-    # The same rules apply to a JSON file and to the answer of Groq.
     @staticmethod
     def validateConvoy(counts):
         maxMachines = 256
@@ -64,19 +75,6 @@ class Persistence:
             return "El convoy puede tener como máximo " + str(maxMachines) + " máquinas."
         return ""
 
-    # Return "" if content (answer of Groq) is a JSON object with only "convoy", otherwise the error message.
-    @staticmethod
-    def validateConvoyContent(content):
-        try:
-            data = json.loads(content)
-        except (TypeError, ValueError, RecursionError):
-            return "Groq devolvió una composición de convoy inválida."
-
-        if not isinstance(data, dict) or data.keys() != {"convoy"}:
-            return "Groq devolvió una composición de convoy inválida."
-
-        return Persistence.validateConvoy(data["convoy"])
-
     # Return "" if the values typed on the settings screen are valid, otherwise the error message.
     # values: dictionary "params" key -> number, or None when the field is not a number.
     @staticmethod
@@ -87,12 +85,35 @@ class Persistence:
 
         for key, (check, description) in rules.items():
             value = values[key]
-            if not Persistence._isNumber(value) or (isinstance(value, float) and not isfinite(value)):
+            if not Persistence._isFiniteNumber(value):
                 return f'"{key}" debe ser un número finito.'
             if not check(value):
                 return f'"{key}" debe ser un número {description}.'
 
         return ""
+
+    # Validate the manual settings form and its locally configured convoy together.
+    @staticmethod
+    def validateManualSetup(values):
+        expectedKeys = set(Persistence._settingsRules())
+        expectedKeys.update(("convoy_tanks", "convoy_trucks", "convoy_robots"))
+        if not isinstance(values, dict) or values.keys() != expectedKeys:
+            return "Completa los parámetros y las tres cantidades del convoy."
+
+        settings = {}
+        for key in Persistence._settingsRules():
+            settings[key] = values[key]
+
+        errorMessage = Persistence.validateSettings(settings)
+        if errorMessage:
+            return errorMessage
+
+        counts = {
+            "tanks": values["convoy_tanks"],
+            "trucks": values["convoy_trucks"],
+            "robots": values["convoy_robots"],
+        }
+        return Persistence.validateConvoy(counts)
 
     # Turn a content already validated with validateSchema into a dictionary.
     @staticmethod
@@ -104,6 +125,14 @@ class Persistence:
     def _isNumber(value):
         return isinstance(value, (int, float)) and not isinstance(value, bool)
 
+    @staticmethod
+    def _isFiniteNumber(value):
+        if not Persistence._isNumber(value):
+            return False
+        if isinstance(value, int):
+            return -float_info.max <= value <= float_info.max
+        return isfinite(value)
+
     # Shared value rules in the order specified by data/scenario_schema.txt.
     @staticmethod
     def _settingsRules():
@@ -111,7 +140,6 @@ class Persistence:
             # K and hn count towers and flights, so they must be whole numbers (K = 2.5 allowed 3 towers)
             "config_towers": (lambda value: isinstance(value, int) and value >= 1, "entero mayor o igual a 1"),
             "config_score_time": (lambda value: value > 0, "mayor que 0"),
-            "config_angle": (lambda value: 0 <= value <= 360, "entre 0 y 360"),
             "config_helicopter_uses": (lambda value: isinstance(value, int) and value >= 0, "entero mayor o igual a 0"),
             "config_evading_damage_time": (lambda value: value >= 0, "mayor o igual a 0"),
             "config_bridges_reconstruction_time": (lambda value: value > 0, "mayor que 0"),
@@ -137,7 +165,7 @@ class Persistence:
 
         return Persistence.validateSettings(values)
 
-    # MAZE is required; ELEVATED is optional. Each type may appear only once.
+    # Exactly one graph of each type is required.
     @staticmethod
     def _validateGraphs(data):
         graphs = data.get("graphs")
@@ -149,10 +177,12 @@ class Persistence:
             if not isinstance(graph, dict) or graph.get("type") not in ("MAZE", "ELEVATED"):
                 return "Cada grafo debe ser de tipo MAZE o ELEVATED."
             graphTypes.append(graph["type"])
-        if graphTypes.count("MAZE") != 1 or graphTypes.count("ELEVATED") > 1:
-            return "\"graphs\" debe tener un único MAZE y, opcionalmente, un único ELEVATED."
+        if graphTypes.count("MAZE") != 1 or graphTypes.count("ELEVATED") != 1:
+            return "\"graphs\" debe contener exactamente un grafo MAZE y uno ELEVATED."
 
         for graph in graphs:
+            if graph.keys() != {"type", "vertexes"}:
+                return "Cada grafo debe contener únicamente type y vertexes."
             errorMessage = Persistence._validateVertexes(graph)
             if errorMessage:
                 return errorMessage
@@ -173,9 +203,14 @@ class Persistence:
             if not isinstance(vertex, dict):
                 return graphType + ": cada vértice debe ser un objeto."
 
+            allowedKeys = {"id", "label", "coordinates", "type"}
+            if graphType == "ELEVATED":
+                allowedKeys.update(("height", "watch_radius"))
+            if not set(vertex).issubset(allowedKeys):
+                return graphType + ": el vértice contiene campos no permitidos."
+
             vertexId = vertex.get("id")
-            if (not Persistence._isNumber(vertexId) or vertexId < 0
-                    or (isinstance(vertexId, float) and not isfinite(vertexId))):
+            if not Persistence._isFiniteNumber(vertexId) or vertexId < 0:
                 return f'{graphType}: el "id" del vértice {position} debe ser un número finito mayor o igual a 0.'
             if vertexId in ids:
                 return graphType + ": el id " + str(vertexId) + " está repetido."
@@ -193,7 +228,7 @@ class Persistence:
                 return f'{graphType}: las coordenadas de "{label}" deben ser dos números finitos mayores que 0.'
             for axis, value in zip(("x", "y"), coordinates):
                 # Geometry uses floats, even when the JSON supplies integer coordinates.
-                if not Persistence._isNumber(value) or not 0 < value <= float_info.max:
+                if not Persistence._isFiniteNumber(value) or not 0 < value <= float_info.max:
                     return f'{graphType}: la coordenada {axis} de "{label}" debe ser un número finito mayor que 0.'
 
             vertexType = vertex.get("type")
@@ -201,14 +236,14 @@ class Persistence:
                 return graphType + ": el \"type\" de \"" + label + "\" debe ser un solo texto, no una lista."
             typeCount[vertexType] = typeCount.get(vertexType, 0) + 1
 
-            # ELEVATED: optional tower height z (>= 0) and watch radius RV (> 0), in metres
+            # ELEVATED positions store their height and watch radius explicitly.
             if graphType == "ELEVATED":
-                height = vertex.get("height", 0)
-                if not Persistence._isNumber(height) or not isfinite(height) or height < 0:
+                height = vertex.get("height")
+                if not Persistence._isFiniteNumber(height) or height < 0:
                     return graphType + ": el \"height\" de \"" + label + "\" debe ser un número mayor o igual a 0."
 
-                watchRadius = vertex.get("watch_radius", 1)
-                if not Persistence._isNumber(watchRadius) or not isfinite(watchRadius) or watchRadius <= 0:
+                watchRadius = vertex.get("watch_radius")
+                if not Persistence._isFiniteNumber(watchRadius) or watchRadius <= 0:
                     return graphType + ": el \"watch_radius\" de \"" + label + "\" debe ser un número mayor que 0."
 
         # MAZE: one IN and one OUT. ELEVATED: one BASE and typed positions.
@@ -238,6 +273,8 @@ class Persistence:
         for edgeGroup in edges:
             if not isinstance(edgeGroup, dict) or not isinstance(edgeGroup.get("graph_type"), str):
                 return "Cada grupo de aristas debe indicar su graph_type."
+            if edgeGroup.keys() != {"graph_type", "edges_list"}:
+                return "Cada grupo de aristas debe contener únicamente graph_type y edges_list."
             graphTypes.append(edgeGroup["graph_type"])
         # Labels of each graph; node1 and node2 must be one of them.
         # In MAZE, also remember the labels of the entry (IN) and the exit (OUT).
@@ -272,14 +309,16 @@ class Persistence:
                 if graphType == "MAZE" and {edge["node1"], edge["node2"]} == {entryLabel, exitLabel}:
                     return "MAZE: no puede haber una arista directa entre la entrada (IN) y la salida (OUT)."
 
-            # MAZE retains full connectivity; ELEVATED may contain isolated components.
-            if graphType == "MAZE" and not Persistence._isConnected(labelsByGraph[graphType], edgesList):
-                return graphType + ": el laberinto debe ser conexo y conservar una ruta entre IN y OUT."
+            if graphType == "MAZE":
+                if entryLabel == exitLabel:
+                    return "MAZE: IN y OUT deben ser vértices diferentes."
+                if not Persistence._hasPath(labelsByGraph[graphType], edgesList, entryLabel, exitLabel):
+                    return "MAZE: no existe un camino entre la entrada (IN) y la salida (OUT)."
         return ""
 
-    # Build a temporary unweighted Graph and check its connectivity.
+    # Build a temporary graph and reuse Dijkstra to check the required IN-to-OUT path.
     @staticmethod
-    def _isConnected(labels, edgesList):
+    def _hasPath(labels, edgesList, entryLabel, exitLabel):
         graph = Graph("check")
         vertexId = 0
         for label in labels:
@@ -295,7 +334,8 @@ class Persistence:
                 edgeType="path",
             ))
 
-        return graph.isConnected()
+        _, path = graph.dijkstra(entryLabel, exitLabel, weightKey="length")
+        return bool(path)
 
     # One edge: both nodes are labels of its graph. The graph is undirected.
     # MAZE corridor: length and velocity. ELEVATED: path or bridge with optional ground times.
@@ -304,11 +344,21 @@ class Persistence:
         if not isinstance(edge, dict) or "node1" not in edge or "node2" not in edge:
             return graphType + ": cada arista debe ser un objeto con \"node1\" y \"node2\", sin listas anidadas."
 
+        allowedKeys = {"node1", "node2", "length"}
+        if graphType == "MAZE":
+            allowedKeys.add("velocity")
+        else:
+            allowedKeys.update(("times", "resistance"))
+        if not set(edge).issubset(allowedKeys):
+            return graphType + ": la arista contiene propiedades que no corresponden a su tipo."
+
         for key in ("node1", "node2"):
             node = edge.get(key)
             if not isinstance(node, str) or node not in labels:
                 return graphType + ": \"" + key + "\" = " + str(node) + " no es el label de un vértice de " + graphType + "."
         edgeName = graphType + ": en la arista " + edge["node1"] + " - " + edge["node2"]
+        if edge["node1"] == edge["node2"]:
+            return edgeName + ", una arista no puede conectar un vértice consigo mismo."
 
         if graphType == "MAZE":
             for key in ("resistance", "times", "edge_type"):
@@ -317,12 +367,12 @@ class Persistence:
 
             for key in ("length", "velocity"):
                 value = edge.get(key)
-                if not Persistence._isNumber(value) or not isfinite(value) or value <= 0:
+                if not Persistence._isFiniteNumber(value) or value <= 0:
                     return edgeName + ", \"" + key + "\" debe ser un número mayor que 0."
             return ""
 
         length = edge.get("length")
-        if not Persistence._isNumber(length) or not isfinite(length) or length <= 0:
+        if not Persistence._isFiniteNumber(length) or length <= 0:
             return edgeName + ", \"length\" debe ser un número mayor que 0."
 
         times = edge.get("times", [])
@@ -338,7 +388,7 @@ class Persistence:
                 return edgeName + ", \"times\" solo puede incluir una vez \"feet\" o \"motorcycle\"."
             seenTransports.add(transport)
             value = item[transport]
-            if not Persistence._isNumber(value) or not isfinite(value) or value <= 0:
+            if not Persistence._isFiniteNumber(value) or value <= 0:
                 return edgeName + ", el tiempo \"" + transport + "\" debe ser un número mayor que 0."
 
         if "velocity" in edge:

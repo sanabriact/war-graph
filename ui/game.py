@@ -49,8 +49,13 @@ class Game:
         self._resultPause = 1.5                  # real seconds before the result screen, so the last attacks are seen
         self._edgeEndpoints = None
         self._edgeInputs = [
-            NumberInput("resistance", "Resistencia", (0, 0, 150, 40), allowDecimals=False)
+            NumberInput("resistance", "Resistencia", (0, 0, 150, 40), allowDecimals=False),
+            NumberInput("feet", "Tiempo a pie (s)", (0, 0, 150, 40), allowDecimals=True),
+            NumberInput("motorcycle", "Tiempo en moto (s)", (0, 0, 150, 40), allowDecimals=True),
         ]
+        self._edgeType = "bridge"
+        self._edgeFeet = True
+        self._edgeMotorcycle = True
         self._buttons = {}
         self._fileSelector = FileSelector("Seleccionar escenario JSON", [("JSON", "*.json")]) # File explorer for the "Cargar desde JSON" button
 
@@ -94,7 +99,9 @@ class Game:
         for field, layout in zip(self._settingsInputs, self._createSettingsInputs()):
             field.setRect(layout.getRect())
         dialog = self._edgeDialogRect()
-        self._edgeInputs[0].setRect((dialog.centerx, dialog.y + 75, 150, 40))
+        self._edgeInputs[0].setRect((dialog.centerx, dialog.y + 165, 150, 40))
+        self._edgeInputs[1].setRect((dialog.centerx, dialog.y + 225, 150, 40))
+        self._edgeInputs[2].setRect((dialog.centerx, dialog.y + 285, 150, 40))
 
     # Map on the left of the window; the side panel takes the last 280 units.
     def _mapAreaRect(self):
@@ -244,7 +251,7 @@ class Game:
         self._fileSelector = fileSelector
 
     def _edgeDialogRect(self):
-        dialog = pygame.Rect(0, 0, 480, 230)
+        dialog = pygame.Rect(0, 0, 520, 460)
         dialog.center = self._mapRenderer.getMapArea().center
         return dialog
 
@@ -271,8 +278,8 @@ class Game:
                 Button("createManually", "Crear Manualmente", (x, 410, width, height)),
             ],
             "settings": [
-                Button("back", "Volver", (leftX, 560, width, height)),
-                Button("save", "Guardar", (leftX + width + gap, 560, width, height)),
+                Button("back", "Volver", (leftX, 600, width, 60)),
+                Button("save", "Guardar", (leftX + width + gap, 600, width, 60)),
             ],
             "game": [
                 Button("editMaze", "Editar laberinto", (panelX, editorTop, panelWidth, 44)),
@@ -289,8 +296,12 @@ class Game:
                 Button("startMatch", "Iniciar partida", (panelX, self._startMatchButtonY, panelWidth, 44)),
             ],
             "edge": [
-                Button("back", "Cancelar", (dialog.centerx - 170, dialog.bottom - 62, 160, 44)),
-                Button("saveEdge", "Guardar", (dialog.centerx + 10, dialog.bottom - 62, 160, 44)),
+                Button("edgeBridge", "Puente", (dialog.left + 25, dialog.y + 65, 140, 42)),
+                Button("edgePath", "Camino", (dialog.left + 175, dialog.y + 65, 140, 42)),
+                Button("edgeFeet", "A pie: sí", (dialog.left + 25, dialog.y + 115, 200, 38)),
+                Button("edgeMotorcycle", "Moto: sí", (dialog.left + 245, dialog.y + 115, 200, 38)),
+                Button("back", "Cancelar", (dialog.centerx - 170, dialog.bottom - 58, 160, 44)),
+                Button("saveEdge", "Guardar", (dialog.centerx + 10, dialog.bottom - 58, 160, 44)),
             ],
             "result": [
                 Button("backToStart", "Volver al inicio", (x, 450, width, height)),
@@ -307,14 +318,16 @@ class Game:
         return [
             NumberInput("config_towers", "Máximo de torres (K)", (leftX, 200, width, height), allowDecimals=False),
             NumberInput("config_score_time", "Tiempo de referencia (D0)", (leftX, 250, width, height), True),
-            NumberInput("config_angle", "Ángulo (theta)", (leftX, 300, width, height), True),
-            NumberInput("config_helicopter_uses", "Usos del helicóptero (hn)", (leftX, 350, width, height), allowDecimals=False),
-            NumberInput("config_evading_damage_time", "Penalización por daño (alpha)", (leftX, 400, width, height), True),
-            NumberInput("config_bridges_reconstruction_time", "Reconstrucción de puentes (tp)", (leftX, 450, width, height), True),
+            NumberInput("config_helicopter_uses", "Usos del helicóptero (hn)", (leftX, 300, width, height), allowDecimals=False),
+            NumberInput("config_evading_damage_time", "Penalización por daño (alpha)", (leftX, 350, width, height), True),
+            NumberInput("config_bridges_reconstruction_time", "Reconstrucción de puentes (tp)", (leftX, 400, width, height), True),
             NumberInput("config_budget", "Presupuesto inicial", (rightX, 200, width, height), allowDecimals=False),
             NumberInput("config_beta", "Factor de altura (beta)", (rightX, 250, width, height), allowDecimals=True),
             NumberInput("config_helicopter_cost", "Costo por vuelo", (rightX, 300, width, height), allowDecimals=False),
             NumberInput("config_helicopter_speed", "Velocidad helicóptero (m/s)", (rightX, 350, width, height), allowDecimals=True),
+            NumberInput("convoy_tanks", "Tanques", (rightX, 420, width, height), allowDecimals=False),
+            NumberInput("convoy_trucks", "Camiones", (rightX, 470, width, height), allowDecimals=False),
+            NumberInput("convoy_robots", "Robots", (rightX, 520, width, height), allowDecimals=False),
         ]
 
     def run(self):
@@ -475,6 +488,12 @@ class Game:
                 role = "OUT"
                 
             self._orchestrator.markMazeVertex(label, role)
+        elif event.type == pygame.KEYDOWN and mode == "ELEVATED":
+            roles = {pygame.K_b: "BASE", pygame.K_c: "CANDIDATE",
+                     pygame.K_t: "TRANSIT", pygame.K_h: "HELIPORT"}
+            if event.key in roles:
+                label = renderer.findVertex(graph, self._pixelTraductor.toLayout(pygame.mouse.get_pos()), scale)
+                self._orchestrator.setElevatedVertexType(label, roles[event.key])
 
     def _handleVertexMove(self, event, scale):
         released = event.type == pygame.MOUSEBUTTONUP and event.button == 1
@@ -533,10 +552,27 @@ class Game:
         self._edgeEndpoints = (origin, destination)
         existing = self._orchestrator.getMapEdge(origin, destination)
         text = ""
+        self._edgeType = "bridge"
+        self._edgeFeet = True
+        self._edgeMotorcycle = True
+        times = {}
         if existing is not None:
-            text = str(existing.getResistance())
+            self._edgeType = existing.getType()
+            if existing.getType() == "bridge":
+                text = str(existing.getResistance())
+            times = existing.getTimes()
+            self._edgeFeet = "feet" in times
+            self._edgeMotorcycle = "motorcycle" in times
 
         self._edgeInputs[0].setText(text)
+        self._edgeInputs[1].setText(str(times.get("feet", "")))
+        self._edgeInputs[2].setText(str(times.get("motorcycle", "")))
+        self._buttons["edge"][2].name = "A pie: sí"
+        self._buttons["edge"][3].name = "Moto: sí"
+        if not self._edgeFeet:
+            self._buttons["edge"][2].name = "A pie: no"
+        if not self._edgeMotorcycle:
+            self._buttons["edge"][3].name = "Moto: no"
         self._edgeInputs[0].setActive(True)
         self._orchestrator.setErrorMessage("")
         self._currentScreen = "edge"
@@ -605,15 +641,43 @@ class Game:
                     self._selectedTower = None
 
         elif self._currentScreen == "edge":
-            if buttonId == "saveEdge":
+            if buttonId == "edgeBridge":
+                self._edgeType = "bridge"
+            elif buttonId == "edgePath":
+                self._edgeType = "path"
+            elif buttonId == "edgeFeet":
+                self._edgeFeet = not self._edgeFeet
+                label = "A pie: no"
+                if self._edgeFeet:
+                    label = "A pie: sí"
+                self._buttons["edge"][2].name = label
+            elif buttonId == "edgeMotorcycle":
+                self._edgeMotorcycle = not self._edgeMotorcycle
+                label = "Moto: no"
+                if self._edgeMotorcycle:
+                    label = "Moto: sí"
+                self._buttons["edge"][3].name = label
+            elif buttonId == "saveEdge":
                 origin, destination = self._edgeEndpoints
                 value = self._edgeInputs[0].toNumber()
-                if not self._orchestrator.saveMapEdge(origin, destination, value=value):
+                times = {}
+                if self._edgeFeet:
+                    times["feet"] = self._edgeInputs[1].toNumber()
+                if self._edgeMotorcycle:
+                    times["motorcycle"] = self._edgeInputs[2].toNumber()
+                if self._edgeType == "path":
+                    value = None
+                if self._orchestrator.saveMapEdge(origin, destination, value=value,
+                                                  edgeType=self._edgeType, times=times):
+                    self._edgeEndpoints = None
+                    self._orchestrator.setErrorMessage("")
+                    self._currentScreen = "game"
+                else:
                     return
-
-            self._edgeEndpoints = None
-            self._orchestrator.setErrorMessage("")
-            self._currentScreen = "game"
+            elif buttonId == "back":
+                self._edgeEndpoints = None
+                self._orchestrator.setErrorMessage("")
+                self._currentScreen = "game"
 
         elif self._currentScreen == "result":
             # A new game starts from the menu; loading a map resets the previous match
@@ -626,6 +690,9 @@ class Game:
         for numberInput in self._settingsInputs:
             numberInput.setText(str(values[numberInput.getId()]))
             numberInput.setActive(False)
+        layouts = self._createSettingsInputs()
+        for field, layout in zip(self._settingsInputs, layouts):
+            field.setRect(layout.getRect())
         self._currentScreen = "settings"
 
     # Values typed on the settings screen, keyed by the id of each field.
@@ -731,16 +798,21 @@ class Game:
         self._pixelTraductor.rect((222, 190, 125), dialog, width=2, border_radius=8)
 
         origin, destination = self._edgeEndpoints
-        title = self._font.render(f"Puente {origin} – {destination}", True, (248, 237, 208))
+        title = self._font.render(f"Conexión {origin} – {destination}", True, (248, 237, 208))
         oldClip = self._pixelTraductor.getClip()
         self._pixelTraductor.setClip(dialog.inflate(-16, -8))
         self._pixelTraductor.blit(title, title.getRect(center=(dialog.centerx, dialog.y + 36)))
-        self._drawNumberInput(self._edgeInputs[0])
+        if self._edgeType == "bridge":
+            self._drawNumberInput(self._edgeInputs[0])
+        if self._edgeFeet:
+            self._drawNumberInput(self._edgeInputs[1])
+        if self._edgeMotorcycle:
+            self._drawNumberInput(self._edgeInputs[2])
 
         error = self._orchestrator.getErrorMessage()
         if error:
-            message = self._messageFont.render(error, True, (255, 152, 143))
-            self._pixelTraductor.blit(message, message.getRect(center=(dialog.centerx, dialog.y + 141)))
+            message = self._smallFont.render(error, True, (255, 152, 143))
+            self._pixelTraductor.blit(message, message.getRect(center=(dialog.centerx, dialog.bottom - 27)))
         self._pixelTraductor.setClip(oldClip)
 
     def _drawMap(self):

@@ -1,12 +1,9 @@
-# Configurable values of a game. Each attribute matches one "params" key of
-# data/scenario_schema.txt (shown next to it), except towerHeight, watchRadius
-# and corridorVelocity, which are not in "params".
+# Configurable values of a game. Each scenario parameter has one matching attribute.
 class Settings:
-    def __init__(self, k, do, theta, hn, alpha, tp, budget, beta, helicopterCost,
+    def __init__(self, k, do, hn, alpha, tp, budget, beta, helicopterCost,
                  helicopterSpeed, towerHeight, watchRadius, corridorVelocity):
         self._k = k                             # config_towers: max number of towers
         self._do = do                            # config_score_time: D0, reference time in S(p)
-        self._theta = theta                      # config_angle: angle in degrees (0 to 360)
         self._hn = hn                            # config_helicopter_uses: times the helicopter can be used
         self._alpha = alpha                      # config_evading_damage_time: time the convoy is willing to lose to avoid damage
         self._tp = tp                            # config_bridges_reconstruction_time: time to rebuild a bridge
@@ -29,12 +26,6 @@ class Settings:
 
     def setDo(self, do):
         self._do = do
-
-    def getTheta(self):
-        return self._theta
-
-    def setTheta(self, theta):
-        self._theta = theta
 
     def getHn(self):
         return self._hn

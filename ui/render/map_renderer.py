@@ -185,6 +185,7 @@ class MapRenderer:
                 layer,
                 edge in highlighted,
                 edge.getAvailable(),
+                edge.getType(),
             )
 
         for label, node in nodes.items():
@@ -595,7 +596,7 @@ class MapRenderer:
             color = (226, 84, 62)
         screen.circle(color, pos, radius, width=1)
 
-    def _drawEdge(self, screen, start, end, layer, highlighted, available):
+    def _drawEdge(self, screen, start, end, layer, highlighted, available, edgeType):
         if not available:
             screen.line((76, 78, 82), start, end, width=10)
             steps = max(1, math.ceil(math.dist(start, end) / 5))
@@ -607,6 +608,8 @@ class MapRenderer:
         maze = layer == "MAZE"
         if maze:
             screen.line((49, 39, 31), start, end, width=15)
+        elif edgeType == "path":
+            screen.line((90, 68, 48), start, end, width=7)
         else:
             screen.line((90, 68, 48), start, end, width=12)
 
@@ -618,6 +621,8 @@ class MapRenderer:
             screen.blit(self._parts[layer], (x - 5, y - 5), cache=True)
             if maze and step % 3 == 0:
                 screen.fill((111, 84, 56), (x - 1, y, 3, 2))
+            elif not maze and edgeType == "path" and step % 4 == 0:
+                screen.circle((205, 171, 128), (x, y), 2)
             elif not maze and step % 2 == 0:
                 screen.circle((145, 108, 69), (x, y), 2)
 

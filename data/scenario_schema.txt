@@ -1,101 +1,93 @@
+WarGraph scenario format
+
+The following describes the JSON object accepted by Persistence. Fields are case-sensitive.
+
 {
-    "params": [
-        { "config_towers": integer >= 1 },
-        { "config_score_time": number > 0 },
-        { "config_angle": 0 <= number <= 360 },
-        { "config_helicopter_uses": integer >= 0 },
-        { "config_evading_damage_time": number >= 0 },
-        { "config_bridges_reconstruction_time": number > 0 },
-        { "config_budget": number >= 0 },
-        { "config_beta": number >= 0 },
-        { "config_helicopter_cost": number >= 0 },
-        { "config_helicopter_speed": number > 0 }
-    ],
-    "convoy": {
-        "tanks": integer >= 0,
-        "trucks": integer >= 0,
-        "robots": integer >= 0
+  "params": [
+    { "config_towers": integer >= 1 },
+    { "config_score_time": finite number > 0 },
+    { "config_helicopter_uses": integer >= 0 },
+    { "config_evading_damage_time": finite number >= 0 },
+    { "config_bridges_reconstruction_time": finite number > 0 },
+    { "config_budget": finite number >= 0 },
+    { "config_beta": finite number >= 0 },
+    { "config_helicopter_cost": finite number >= 0 },
+    { "config_helicopter_speed": finite number > 0 }
+  ],
+  "convoy": {
+    "tanks": integer >= 0,
+    "trucks": integer >= 0,
+    "robots": integer >= 0
+  },
+  "graphs": [
+    {
+      "type": "MAZE",
+      "vertexes": [
+        {
+          "id": finite number >= 0,
+          "label": non-empty string,
+          "coordinates": [finite number > 0, finite number > 0],
+          "type": "IN" or "OUT" or "NORMAL"
+        }
+      ]
     },
-    "graphs": [
+    {
+      "type": "ELEVATED",
+      "vertexes": [
         {
-            "type": "MAZE",
-            "vertexes": [
-                {
-                    "id": number >= 0,
-                    "label": string,
-                    "coordinates": [number > 0, number > 0],
-                    "type": "IN" or "OUT" or "NORMAL"
-                },
-                ...
-            ]
-        },
-        {
-            "type": "ELEVATED",
-            "vertexes": [
-                {
-                    "id": number >= 0,
-                    "label": string,
-                    "coordinates": [number > 0, number > 0],
-                    "type": "BASE" or "TOWER" or "CANDIDATE" or "NORMAL",
-                    "height": number >= 0,
-                    "watch_radius": number > 0
-                },
-                ...
-            ]
+          "id": finite number >= 0,
+          "label": non-empty string,
+          "coordinates": [finite number > 0, finite number > 0],
+          "type": "BASE" or "CANDIDATE" or "TRANSIT" or "HELIPORT" or "NORMAL",
+          "height": finite number >= 0,
+          "watch_radius": finite number > 0
         }
-    ],
-    "edges": [
+      ]
+    }
+  ],
+  "edges": [
+    {
+      "graph_type": "MAZE",
+      "edges_list": [
         {
-            "graph_type": "MAZE",
-            "edges_list": [
-                {
-                    "node1": string,
-                    "node2": string,
-                    "length": number > 0,
-                    "velocity": number > 0
-                },
-                ...
-            ]
-        },
-        {
-            "graph_type": "ELEVATED",
-            "edges_list": [
-                {
-                    "node1": string,
-                    "node2": string,
-                    "times": [
-                        { "feet": number > 0 },
-                        { "motorcycle": number > 0 }
-                    ],
-                    "resistance": integer > 0,
-                    "length": number > 0
-                },
-                ...
-            ]
+          "node1": vertex label,
+          "node2": vertex label,
+          "length": finite number > 0,
+          "velocity": finite number > 0
         }
-    ]
+      ]
+    },
+    {
+      "graph_type": "ELEVATED",
+      "edges_list": [
+        {
+          "node1": vertex label,
+          "node2": vertex label,
+          "times": [
+            { "feet": finite number > 0 },
+            { "motorcycle": finite number > 0 }
+          ],
+          "resistance": integer > 0,
+          "length": finite number > 0
+        }
+      ]
+    }
+  ]
 }
 
-Rules:
-- "convoy" is optional before a match. If present, it contains exactly the three counts
-  above, with at least 1 and at most 256 machines in total. If omitted, Groq supplies it
-  at match start.
-- "type" of a vertex is a single string, not a list.
-- MAZE: exactly one vertex of type "IN" (the entry of the maze), exactly one vertex
-  of type "OUT" (the exit of the maze), and every other vertex is "NORMAL".
-- MAZE: there must be no edge directly connecting the "IN" vertex and the "OUT" vertex.
-  The path from the entry to the exit always goes through at least one "NORMAL" vertex.
-- Graphs are undirected: the order of "node1" and "node2" in an edge does not matter.
-- Every graph (MAZE and ELEVATED) is connected: from any vertex every other vertex of the
-  same graph can be reached through its edges. No vertex or group of vertexes is isolated.
-- ELEVATED: exactly one vertex of type "BASE" and every other vertex starts as "NORMAL".
-  "TOWER" and "CANDIDATE" are not generated: they appear later during the game.
-- "node1" and "node2" are the "label" of vertexes of the same graph ("graph_type").
-- Units: coordinates, "length", "height" and "watch_radius" are metres; "times" and the
-  config times are seconds; "config_helicopter_speed" is metres per second;
-  "config_budget" and "config_helicopter_cost" are coins (the cost is paid for each flight).
-- ELEVATED: "height" is the height z of a tower built on the vertex and "watch_radius" its
-  watch radius RV. Both are optional: when missing, the game uses 10 metres.
-- Every ELEVATED edge is a bridge: "resistance" is its maximum resistance, a whole number.
-- MAZE edges are corridors with only "length" and "velocity" (metres per second):
-  they have no "resistance" and no "times". Their travel time is length / velocity.
+Required fields and rules:
+- The root object must contain params, convoy, graphs and edges. No field is filled in by AI during JSON import.
+- params contains exactly the nine configuration objects above, in the shown order. config_angle was removed because it is not used by the game requirements.
+- convoy is required and contains exactly the three integer counts. Their sum must be from 1 to 256 inclusive.
+- graphs contains exactly one MAZE and one ELEVATED graph. Labels and IDs are unique within each graph. IDs are finite, non-negative numbers. Coordinates are finite positive metres.
+- MAZE has exactly one IN, exactly one OUT and any number of NORMAL positions. IN and OUT are different and cannot have a direct edge. There must be a path between IN and OUT; other Maze components may be disconnected.
+- ELEVATED has exactly one BASE. Other positions may be NORMAL, CANDIDATE, TRANSIT or HELIPORT. GE may contain disconnected components.
+- Every ELEVATED position includes height and watch_radius. The base stores these fields too so the scenario is complete.
+- node1 and node2 name vertices from the graph identified by graph_type. Connections are undirected.
+- Each graph has one edge group. The MAZE group contains corridors; each needs length and velocity and cannot have times or resistance.
+- ELEVATED connections are paths or bridges. A positive integer resistance identifies a bridge. If resistance is absent, the connection is a path. Paths do not store resistance or max_resistance.
+- ELEVATED times is optional. When present, it is a list of zero, one or two single-key objects. Each allowed medium may appear once and must have a positive finite time. An omitted medium is unavailable; it is never treated as a zero-cost connection.
+- Tower planning uses the BASE component reachable through edges with a feet time. Connections without feet remain in the graph and may still be used by another permitted medium.
+- Units: coordinates, length, height and watch_radius are metres; times, config_score_time, config_evading_damage_time and config_bridges_reconstruction_time are seconds; velocity and config_helicopter_speed are metres per second; budget and helicopter cost are coins.
+- The convoy JSON field and edge type are interpreted by Persistence. No separate edge_type key is required.
+- Scenarios from the earlier format must be updated before import if they omit ELEVATED, omit convoy, omit height or watch_radius, or contain config_angle. Field names remain case-sensitive.

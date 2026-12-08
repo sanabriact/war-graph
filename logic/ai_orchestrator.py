@@ -1,11 +1,10 @@
-import random
 from logic.persistence import Persistence
 
 # Class that calls the GROQ API key and returns a valid JSON schema.
 class AIOrchestrator:
     def __init__(self, client, model):
-        self._client = client            # chat client already built with Groq
-        self._model = model              # model name, read from the .env file 
+        self._client = client            # optional injected chat client
+        self._model = model              # model name
         self._schemaPath = "data/scenario_schema.txt"
         self._schema = None              # text of the schema, read the first time it is needed
         self._response = None            # text of the last valid answer (scenario or convoy)
@@ -59,18 +58,19 @@ class AIOrchestrator:
         # Prompt construction
         try:
             schema = self.loadSchema()
-        except (FileNotFoundError, PermissionError, UnicodeDecodeError) as error:
-            self._errorMessage = "Could not read the JSON schema: " + str(error)
+        except (OSError, UnicodeDecodeError):
+            self._errorMessage = "No se pudo leer el esquema del escenario."
             return False
-        
-        randomChoice = random.randint(1,2)
-        prompt = self.buildPrompt(schema, randomChoice)
+
+        prompt = self.buildPrompt(schema)
 
         # Model call
         try:
-            self._response = await self.callModel(prompt, timeout=self._client.timeout)
-        except Exception as error:
-            self._errorMessage = "Model call failed: " + str(error)
+            timeout = getattr(self._client, "timeout", 60)
+            self._response = await self.callModel(prompt, timeout=timeout)
+        except Exception:
+            self._response = None
+            self._errorMessage = "No se pudo generar el escenario con IA."
             return False
 
         # Schema verification
@@ -84,106 +84,25 @@ class AIOrchestrator:
         return self._schema
 
     # Build and return the user prompt sent to the model.
-    def buildPrompt(self, schema, random):
-        if random == 1:
-            graphsInstruction = (
-                "\"graphs\": exactly one graph with \"type\": \"MAZE\". "
-                "Do not generate an ELEVATED graph.\n"
-            )
-            edgesInstruction = (
-                "\"edges\": exactly one object with \"graph_type\": \"MAZE\". "
-                "Do not generate edges for an ELEVATED graph.\n"
-            )
-        else:
-            graphsInstruction = (
-                "\"graphs\": exactly two graphs, one with \"type\": \"MAZE\" "
-                "and one with \"type\": \"ELEVATED\".\n"
-            )
-            edgesInstruction = (
-                "\"edges\": exactly two objects, one with \"graph_type\": \"MAZE\" "
-                "and one with \"graph_type\": \"ELEVATED\".\n"
-            )
-
+    def buildPrompt(self, schema):
         return (
-            "Generate a scenario for the WarGraph game as a single JSON object.\n"
+            "Genera un escenario completo de WarGraph como un único objeto JSON.\n"
             "\n"
-            "The JSON must follow exactly the schema below, except for the number "
-            "of graphs and edge groups, which is defined in the additional instructions. "
-            "In the schema, expressions such as "
-            "\"number > 1\" or \"0 <= number <= 360\" are constraints on the value, not literal text, "
-            "and \"...\" means that the list can contain more items with the same shape. "
-            "Follow every rule listed after the schema.\n"
+            "Usa exactamente el formato y restricciones de este esquema. Los valores descriptivos "
+            "no son texto literal. Incluye todos los campos obligatorios, sin inventar otros.\n"
             "\n"
-            "SCHEMA:\n"
+            "ESQUEMA:\n"
             + schema + "\n"
             "\n"
-            "Additional instructions:\n"
-            "1. \"params\": include every configuration object of the schema, in the same order, "
-            "each with its single key and a value that satisfies its constraint.\n"
-            "2. " + graphsInstruction +
-            "Inside each generated graph, every \"id\" and every \"label\" is unique. "
-            "Both layers share the same map. Give every vertex a distinct [x, y] position in metres, "
-            "with 4 <= x <= 94 and 4 <= y <= 66. Use the left, centre and right of the map and vary "
-            "the y coordinates to occupy the top, middle and bottom as well. Avoid placing vertices "
-            "along a single line. Aim for at least 6 metres between vertex centres, including across layers.\n"
-            "3. Vertex \"type\" is a single string, never a list.\n"
-            "   - MAZE: exactly one \"IN\" (the entry of the maze), exactly one \"OUT\" (the exit of "
-            "the maze) and every other vertex is \"NORMAL\".\n"
-            "   - MAZE: at least 6 vertexes.\n"
-            "   - ELEVATED, only if required: exactly one \"BASE\" and every other vertex is \"NORMAL\". "
-            "Do not use \"TOWER\" or \"CANDIDATE\". "
-            "Every ELEVATED vertex has \"height\" (number >= 0) and \"watch_radius\" (number > 0), in metres.\n"
-            "4. " + edgesInstruction +
-            "Each \"edges_list\" is a flat list of edge objects, with no nested lists.\n"
-            "   - \"node1\" and \"node2\" are the \"label\" of vertexes of the graph named in \"graph_type\". "
-            "Graphs are undirected, so their order does not matter.\n"
-            "   - Each generated graph must be strongly connected in the sense of mutual reachability: "
-            "every pair of vertices in the same layer must have a path between them using that layer's "
-            "edges. Each undirected edge can be traversed both ways; list it only once.\n"
-            "   - MAZE edges are corridors with only \"length\" and \"velocity\", both numbers greater than 0. "
-            "They never have \"resistance\" or \"times\".\n"
-            "   - ELEVATED edges are bridges: \"times\" has exactly two objects in this order: {\"feet\": number} and "
-            "{\"motorcycle\": number}, both greater than 0; \"length\" is a number greater than 0 and "
-            "\"resistance\" is a whole number greater than 0.\n"
-            "5. Omit the optional convoy field. Its composition is requested separately at match start.\n"
-            "6. Answer only with the JSON object: no comments, no \"...\", no markdown and no extra text."
+            "Genera exactamente un grafo MAZE y uno ELEVATED, con sus grupos de aristas. "
+            "GM debe tener un camino entre IN y OUT, y no debe conectarlos directamente; puede haber "
+            "otros vértices aislados. GE también puede tener componentes desconectadas.\n"
+            "Usa tipos de vértice permitidos por el esquema. Toda posición ELEVATED debe incluir "
+            "height y watch_radius. Los caminos elevados omiten resistance; los puentes incluyen "
+            "resistance. En times incluye solo medios permitidos y tiempos positivos.\n"
+            "Incluye convoy con cantidades enteras no negativas de tanques, camiones y robots, "
+            "con un total de 1 a 256. Devuelve solo JSON, sin explicación, markdown ni texto adicional."
         )
-
-    # Build the prompt that asks for the convoy, given how many soldiers defend the towers.
-    def buildConvoyPrompt(self, deployedSoldiers):
-        return (
-            "Choose a varied convoy for a WarGraph match with "
-            + str(deployedSoldiers) + " defenders already in towers. "
-            "Choose a total of 30 to 250 machines, inclusive, according to the number of defenders. "
-            "Distribute that total among tanks, trucks and robots using non-negative integer counts. "
-            "Return only a JSON object, for example {\"convoy\":{\"tanks\":15,\"trucks\":25,\"robots\":40}}."
-        )
-
-    # Ask the model for the convoy composition at match start.
-    # Return True and keep the answer text in response, or False with errorMessage.
-    async def generateConvoy(self, deployedSoldiers):
-        self._response = None
-        self._errorMessage = ""
-
-        if not self.hasClient():
-            return False
-
-        prompt = self.buildConvoyPrompt(deployedSoldiers)
-
-        # Same time limit as the scenario call, so the loading screen cannot wait forever
-        try:
-            content = await self.callModel(prompt, timeout=self._client.timeout)
-        except Exception:
-            self._errorMessage = "No se pudo obtener el convoy de Groq."
-            return False
-
-        errorMessage = Persistence.validateConvoyContent(content)
-        if errorMessage:
-            self._errorMessage = errorMessage
-            return False
-
-        self._response = content
-        return True
 
     # Call the model with the AI role.
     async def callModel(self, prompt, timeout):
@@ -200,11 +119,22 @@ class AIOrchestrator:
         if self._client is not None:
             await self._client.close()
 
-    # main.py passes None when the .env has no GROQ_API_KEY or GROQ_MODEL: the game still
-    # starts and only the Groq features fail with this message.
+    # Load the Groq client only when AI generation is requested.
     def hasClient(self):
         if self._client is None:
-            self._errorMessage = "Falta configurar GROQ_API_KEY y GROQ_MODEL en el archivo .env."
+            try:
+                from dotenv import dotenv_values
+                from groq import AsyncGroq
+                config = dotenv_values(".env")
+                apiKey = config.get("GROQ_API_KEY")
+                model = config.get("GROQ_MODEL")
+                if apiKey and model:
+                    self._client = AsyncGroq(api_key=apiKey)
+                    self._model = model
+            except Exception:
+                self._client = None
+        if self._client is None or not self._model:
+            self._errorMessage = "La generación con IA requiere GROQ_API_KEY y GROQ_MODEL configurados."
             return False
         return True
 

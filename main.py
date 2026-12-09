@@ -1,11 +1,12 @@
+from dotenv import dotenv_values
+from groq import AsyncGroq
+
 from logic.clock import Clock
 from logic.event_manager import EventManager
 from logic.game_controller import GameController
 from logic.ai_orchestrator import AIOrchestrator
 from ui.game import Game
 
-from dotenv import dotenv_values
-from groq import AsyncGroq
 
 # Initialize dimensions of Pygame
 width = 1280
@@ -13,15 +14,20 @@ height = 720
 dimensions = [width, height]
 fps = 60
 
-# Initialize AI orchestrator and obtain .ENV variables
+# The only place that creates the Groq client: AIOrchestrator receives it already built
 config = dotenv_values(".env")
-api_key = config.get("GROQ_API_KEY")
+apiKey = config.get("GROQ_API_KEY")
 model = config.get("GROQ_MODEL")
 
-if not api_key or not model:
-    raise RuntimeError("GROQ_API_KEY or GROQ_MODEL in .env file are missing.")
+# Without the key or the model the game still starts: manual maps and JSON files work, and
+# AIOrchestrator reports the missing configuration when AI generation is requested.
+# A larger map takes longer to generate than the default wait of 60 s.
+client = None
+if apiKey and model:
+    client = AsyncGroq(api_key=apiKey, timeout=120)
+else:
+    print("GROQ_API_KEY or GROQ_MODEL in .env file are missing: Groq features are disabled.")
 
-client = AsyncGroq(api_key=api_key)
 ai_orchestrator = AIOrchestrator(client, model)
 
 # Initialize orchestrator

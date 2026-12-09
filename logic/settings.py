@@ -1,15 +1,12 @@
-# Configurable values of a game. Each attribute matches one "params" key of
-# data/scenario_schema.txt (shown next to it), except dimensions, towerHeight, watchRadius
-# and corridorVelocity, which are not in "params".
+# Configurable values of a game. Each scenario parameter has one matching attribute.
 class Settings:
-    def __init__(self, dimensions, k, do, theta, hn, alpha, tp, budget, beta, helicopterCost,
-                 helicopterSpeed, towerHeight, watchRadius, corridorVelocity):
-        self._dimensions = dimensions            # [width, height] of the map
-        self._k = k                              # config_towers: max number of towers
+    def __init__(self, k, do, hn, alpha, tp, budget, beta, helicopterCost,
+                 helicopterSpeed, towerHeight, watchRadius, corridorVelocity,
+                 footSpeed, motorcycleSpeed):
+        self._k = k                             # config_towers: max number of towers
         self._do = do                            # config_score_time: D0, reference time in S(p)
-        self._theta = theta                      # config_angle: angle in degrees (0 to 360)
         self._hn = hn                            # config_helicopter_uses: times the helicopter can be used
-        self._alpha = alpha                      # config_evading_damage_time: time the convoy is willing to lose to avoid damage
+        self._alpha = alpha                      # config_evading_damage_time: seconds the convoy is willing to lose per HP of estimated damage
         self._tp = tp                            # config_bridges_reconstruction_time: time to rebuild a bridge
         self._budget = budget                    # config_budget: coins at the start of the game
         self._beta = beta                        # config_beta: height factor of Ref = Rbase * (1 + beta * z)
@@ -18,12 +15,8 @@ class Settings:
         self._towerHeight = towerHeight          # z of an elevated vertex without "height" (metres)
         self._watchRadius = watchRadius          # RV of an elevated vertex without "watch_radius" (metres)
         self._corridorVelocity = corridorVelocity  # velocity (m/s) of the maze corridors made in the manual editor
-
-    def getDimensions(self):
-        return self._dimensions
-
-    def setDimensions(self, dimensions):
-        self._dimensions = dimensions
+        self._footSpeed = footSpeed                # global walking speed (m/s) for elevated connections
+        self._motorcycleSpeed = motorcycleSpeed    # global motorcycle speed (m/s) for elevated connections
 
     def getK(self):
         return self._k
@@ -36,12 +29,6 @@ class Settings:
 
     def setDo(self, do):
         self._do = do
-
-    def getTheta(self):
-        return self._theta
-
-    def setTheta(self, theta):
-        self._theta = theta
 
     def getHn(self):
         return self._hn
@@ -102,3 +89,15 @@ class Settings:
 
     def setCorridorVelocity(self, corridorVelocity):
         self._corridorVelocity = corridorVelocity
+
+    def getFootSpeed(self):
+        return self._footSpeed
+
+    def setFootSpeed(self, footSpeed):
+        self._footSpeed = footSpeed
+
+    def getMotorcycleSpeed(self):
+        return self._motorcycleSpeed
+
+    def setMotorcycleSpeed(self, motorcycleSpeed):
+        self._motorcycleSpeed = motorcycleSpeed

@@ -2,13 +2,12 @@
 
 
 class Soldier:
-    def __init__(self, kind, cost, damage, frequency, range, coordinates):
+    def __init__(self, kind, cost, damage, frequency, range):
         self._kind = kind                # "infantry", "sniper" or "artillery"
         self._cost = cost                # money needed to buy it
         self._damage = damage            # damage per attack
         self._frequency = frequency      # attacks per second
         self._range = range              # base range (Rbase)
-        self._coordinates = coordinates  # [x, y]
         self._effectiveRange = None      # Ref, assigned when the soldier occupies a tower
 
     def getKind(self):
@@ -46,11 +45,5 @@ class Soldier:
 
     def setEffectiveRange(self, effectiveRange):
         self._effectiveRange = effectiveRange
-
-    def getCoordinates(self):
-        return self._coordinates
-
-    def setCoordinates(self, coordinates):
-        self._coordinates = coordinates
 
 

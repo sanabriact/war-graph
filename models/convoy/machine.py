@@ -43,3 +43,14 @@ class Machine:
     def setRewardGiven(self, rewardGiven):
         self._rewardGiven = rewardGiven
 
+    # Return the reward only on the hit that destroys this machine.
+    def takeDamage(self, damage):
+        if self._resistance <= 0 or damage <= 0:
+            return 0
+
+        self._resistance = max(0, self._resistance - damage)
+        if self._resistance == 0 and not self._rewardGiven:
+            self._rewardGiven = True
+            return self._reward
+        return 0
+

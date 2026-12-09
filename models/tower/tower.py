@@ -4,13 +4,12 @@ from structures.queue import Queue
 
 
 class Tower:
-    def __init__(self, vertexLabel, height, range):
+    def __init__(self, vertexLabel, height):
         self._vertexLabel = vertexLabel      # label of the elevated vertex where it stands
         self._height = height                # z
         self._soldiers = []                  # list of Soldier
-        self._range = range                  # watch radius RV of its position
         self._capacity = 3                   # max soldiers, counting the ones on their way
-        self._reservationQueue = Queue()     # soldiers on their way to this tower
+        self._reservationQueue = Queue(isPriority=False)  # soldiers on their way to this tower
 
     def getVertexLabel(self):
         return self._vertexLabel
@@ -30,12 +29,6 @@ class Tower:
     def setSoldiers(self, soldiers):
         self._soldiers = soldiers
 
-    def getRange(self):
-        return self._range
-
-    def setRange(self, range):
-        self._range = range
-
     def getCapacity(self):
         return self._capacity
 
@@ -47,3 +40,11 @@ class Tower:
 
     def setReservationQueue(self, reservationQueue):
         self._reservationQueue = reservationQueue
+
+    # Places taken: soldiers inside plus the ones on their way (reservations). The single place
+    # of this rule, so a reserved place is never counted as free (section 7).
+    def getOccupiedSlots(self):
+        return len(self._soldiers) + self._reservationQueue.size()
+
+    def getFreeSlots(self):
+        return self._capacity - self.getOccupiedSlots()

@@ -38,7 +38,7 @@ class GameController:
         self._aiOrchestrator = aiOrchestrator    # "Generar con IA" flow (logic.ai_orchestrator.AIOrchestrator)
         self._scenario = None                    # dictionary of the last valid scenario (AI or JSON)
         self._scenarioSource = "manual"
-        self._manualConvoy = {"tanks": 20, "trucks": 20, "robots": 20}
+        self._manualConvoy = {"tanks": 40, "trucks": 40, "robots": 40}
         self._editMode = "select"
         self._phase = "edit"                     # edit -> deploy -> loading -> playing -> finished
         self._towerPlanner = None                # result of the tower planning (logic.tower_planner.TowerPlanner)

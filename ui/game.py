@@ -899,12 +899,19 @@ class Game:
         area = renderer.getMapArea()
         scale = renderer.getScale(self._orchestrator.getScenario())
         self._pixelTraductor.setClip(area)
+
+        # RV only explains the tower planning: during the match the attacks use the Ref circle
+        showWatchRadius = True
+        if self._orchestrator.getPhase() in ("loading", "playing", "finished"):
+            showWatchRadius = False
+
         self._orchestrator.renderMap(partial(renderer.drawTerrain, self._pixelTraductor),
                                      partial(
                                          renderer.drawGraph,
                                          self._pixelTraductor,
                                          scale=scale,
                                          movePreview=self._movePreview,
+                                         showWatchRadius=showWatchRadius,
                                      ))
 
         # Layers: route of the convoy, towers with their soldiers, travellers, convoy and the attacks on top

@@ -170,7 +170,8 @@ class MapRenderer:
 
     # highlighted: edges drawn with a stripe on top (watched corridors of the maze, TE of the elevated graph).
     # The towers, their soldiers and their effective range are drawn on top by drawTowers.
-    def drawGraph(self, screen, graph, highlighted, scale, movePreview=None):
+    # showWatchRadius: False during the match, where only the effective range Ref decides the attacks.
+    def drawGraph(self, screen, graph, highlighted, scale, movePreview=None, showWatchRadius=True):
         nodes = graph.getVertexes()
         layer = graph.getId()
         positions = {}
@@ -184,8 +185,9 @@ class MapRenderer:
         # not chosen (NORMAL and CANDIDATE) lose their name
         towersChosen = layer == "ELEVATED" and len(graph.getVertexesByType("TOWER")) > 0
 
-        # Elevated graph: watch radius RV of every position that can hold a tower
-        if layer == "ELEVATED":
+        # Elevated graph: watch radius RV of every position that can hold a tower. RV only chooses
+        # the towers, so it is hidden during the match
+        if layer == "ELEVATED" and showWatchRadius:
             for label, node in nodes.items():
                 if not towersChosen or node.getType() == "TOWER":
                     self._drawWatchRadius(screen, positions[label], node, scale)
@@ -661,6 +663,7 @@ class MapRenderer:
                 screen.blit(label, label.getRect(center=marker))
 
     # Circle of radius RV: a maze corridor is watched when its midpoint (white dot) falls inside.
+    # Same colour for every position, as in the legend of PanelRenderer.drawPlanning.
     def _drawWatchRadius(self, screen, pos, node, scale):
         if node.getType() == "BASE":
             return
@@ -669,10 +672,7 @@ class MapRenderer:
         if radius <= 0:
             return
 
-        color = (132, 214, 227)
-        if node.getType() == "TOWER":
-            color = (226, 84, 62)
-        screen.circle(color, pos, radius, width=1)
+        screen.circle((132, 214, 227), pos, radius, width=1)
 
     def _drawEdge(self, screen, start, end, layer, highlighted, available, edgeType):
         if not available:
